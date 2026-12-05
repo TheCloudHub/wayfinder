@@ -26,6 +26,11 @@ jobs:
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+      # MCP data sources (optional). Passed via env, never interpolated into a
+      # shell script. The JSON may only hold ${ssm:...}/${ENV} secret references;
+      # Terraform rejects inline tokens at plan time.
+      TF_VAR_mcp_servers_json: ${{ vars.MCP_SERVERS_JSON }}
+      TF_VAR_mcp_ingest_api_enabled: ${{ vars.MCP_INGEST_API_ENABLED || 'false' }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@v2

@@ -35,6 +35,16 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.1
     llm_max_tokens: int = 1024
 
+    # MCP data sources: inline JSON (wins if set) or a JSON file path.
+    # See backend/app/mcp_source.py for the format.
+    mcp_servers_json: str = ""
+    mcp_servers_file: str = "mcp_servers.json"
+    # Least privilege: everything below is off unless explicitly enabled.
+    mcp_ingest_api_enabled: bool = False  # POST /api/ingest/mcp (CLI always works)
+    mcp_allow_stdio: bool = False  # stdio servers spawn local processes
+    mcp_allow_private_network: bool = False  # local dev only: http + private IPs
+    mcp_ssm_prefix: str = "/wayfinder/mcp/"  # ${ssm:...} refs must live under this
+
     # Server
     host: str = "127.0.0.1"  # override to 0.0.0.0 in containers via HOST env
     port: int = 8000

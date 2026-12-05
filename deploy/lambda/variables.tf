@@ -117,6 +117,57 @@ variable "log_retention_days" {
   default     = 14
 }
 
+# ── MCP data sources ─────────────────────────────────────────────────────────
+variable "mcp_servers_json" {
+  type        = string
+  description = "MCP server config JSON (see mcp_servers.example.json). Empty disables MCP. Reference secrets as $${ssm:/wayfinder/mcp/...}; never inline them."
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.mcp_servers_json) == "" || can(jsondecode(var.mcp_servers_json).servers)
+    error_message = "mcp_servers_json must be empty or JSON with a top-level \"servers\" list."
+  }
+
+  # Shift-left secret guard: Lambda env vars are readable via the API and land
+  # in Terraform state, so header values must be references, not tokens.
+  validation {
+    condition = trimspace(var.mcp_servers_json) == "" || alltrue(flatten([
+      for s in try(jsondecode(var.mcp_servers_json).servers, []) : [
+        for v in values(try(s.headers, {})) : can(regex("^[^$]*\\$\\{[^}]+\\}[^$]*$", v))
+      ]
+    ]))
+    error_message = "Every MCP header value must contain a $${ssm:...} or $${ENV} reference; inline secrets are not allowed."
+  }
+}
+
+variable "mcp_ssm_prefix" {
+  type        = string
+  description = "SSM path prefix the Lambda may read MCP secrets from (least privilege)."
+  default     = "/wayfinder/mcp/"
+
+  validation {
+    condition     = can(regex("^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/$", var.mcp_ssm_prefix))
+    error_message = "mcp_ssm_prefix must be an absolute SSM path ending in /, e.g. /wayfinder/mcp/."
+  }
+}
+
+variable "mcp_ssm_kms_key_arn" {
+  type        = string
+  description = "Customer-managed KMS key ARN for the MCP SecureStrings. Empty = AWS-managed aws/ssm key."
+  default     = ""
+}
+
+variable "mcp_ingest_api_enabled" {
+  type        = bool
+  description = "Expose POST /api/ingest/mcp. Requires function_url_auth_type = AWS_IAM."
+  default     = false
+
+  validation {
+    condition     = !var.mcp_ingest_api_enabled || var.function_url_auth_type == "AWS_IAM"
+    error_message = "mcp_ingest_api_enabled requires function_url_auth_type = \"AWS_IAM\" (never expose ingestion publicly)."
+  }
+}
+
 variable "tags" {
   type        = map(string)
   description = "Tags applied to all resources."

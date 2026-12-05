@@ -9,8 +9,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import ROOT_DIR, settings
-from .ingest import ingest_directory, ingest_urls
-from .models import ChatRequest, ChatResponse, IngestResponse, IngestUrlsRequest
+from .ingest import ingest_directory, ingest_mcp, ingest_urls
+from .mcp_source import McpConfigError, load_servers
+from .models import ChatRequest, ChatResponse, IngestMcpRequest, IngestResponse, IngestUrlsRequest
 from .rag import answer
 
 logger = logging.getLogger("wayfinder")
@@ -57,6 +58,42 @@ def ingest_local_endpoint() -> IngestResponse:
 @app.post("/api/ingest/urls", response_model=IngestResponse)
 def ingest_urls_endpoint(req: IngestUrlsRequest) -> IngestResponse:
     return IngestResponse(**ingest_urls(req.urls, category=req.category))
+
+
+@app.get("/api/ingest/mcp/servers")
+def list_mcp_servers() -> dict:
+    """Configured MCP data sources (names and what they ingest; no secrets)."""
+    if not settings.mcp_ingest_api_enabled:
+        raise HTTPException(status_code=403, detail="MCP ingestion over the API is disabled")
+    try:
+        servers = load_servers()
+    except McpConfigError as exc:
+        logger.error("MCP config invalid: %s", exc)
+        raise HTTPException(status_code=500, detail=f"MCP server configuration is invalid: {exc}") from exc
+    return {
+        "servers": [
+            {"name": s.name, "transport": s.transport, "category": s.category,
+             "resources": s.resources, "tools": [t.name for t in s.tools]}
+            for s in servers.values()
+        ]
+    }
+
+
+@app.post("/api/ingest/mcp", response_model=IngestResponse)
+def ingest_mcp_endpoint(req: IngestMcpRequest | None = None) -> IngestResponse:
+    if not settings.mcp_ingest_api_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="MCP ingestion over the API is disabled (MCP_INGEST_API_ENABLED=false); "
+            "use scripts/ingest_docs.py --mcp, or enable it behind AWS_IAM auth.",
+        )
+    try:
+        result = ingest_mcp((req.servers if req else None) or None)
+    except McpConfigError as exc:
+        # Config errors name fields and refs, never secret values.
+        logger.error("MCP config invalid: %s", exc)
+        raise HTTPException(status_code=500, detail=f"MCP server configuration is invalid: {exc}") from exc
+    return IngestResponse(**result)
 
 
 # ── Static chat UI ───────────────────────────────────────────────────────────

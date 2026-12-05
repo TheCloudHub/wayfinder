@@ -9,6 +9,15 @@ locals {
 
   # Opt-in: run the Lambda inside a VPC so its egress is network-controlled.
   use_vpc = length(var.vpc_subnet_ids) > 0
+
+  # MCP data sources: off unless a server config is supplied. stdio servers
+  # stay disabled in Lambda (MCP_ALLOW_STDIO is never set here).
+  mcp_enabled = trimspace(var.mcp_servers_json) != ""
+  mcp_env = local.mcp_enabled ? {
+    MCP_SERVERS_JSON       = var.mcp_servers_json
+    MCP_SSM_PREFIX         = var.mcp_ssm_prefix
+    MCP_INGEST_API_ENABLED = tostring(var.mcp_ingest_api_enabled)
+  } : {}
 }
 
 # ── Container registry ───────────────────────────────────────────────────────
@@ -100,6 +109,39 @@ data "aws_iam_policy_document" "app" {
   }
 }
 
+# MCP secrets: read-only, SecureStrings under the MCP prefix only.
+data "aws_iam_policy_document" "mcp_secrets" {
+  count = local.mcp_enabled ? 1 : 0
+
+  statement {
+    sid       = "McpSecretsRead"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${local.region}:${local.account_id}:parameter${var.mcp_ssm_prefix}*"]
+  }
+
+  # Only for a customer-managed key; the AWS-managed aws/ssm key needs no grant.
+  dynamic "statement" {
+    for_each = var.mcp_ssm_kms_key_arn == "" ? [] : [1]
+    content {
+      sid       = "McpSecretsDecrypt"
+      actions   = ["kms:Decrypt"]
+      resources = [var.mcp_ssm_kms_key_arn]
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["ssm.${local.region}.amazonaws.com"]
+      }
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "mcp_secrets" {
+  count  = local.mcp_enabled ? 1 : 0
+  name   = "${var.name}-mcp-secrets"
+  role   = aws_iam_role.lambda.id
+  policy = data.aws_iam_policy_document.mcp_secrets[0].json
+}
+
 resource "aws_iam_role_policy" "app" {
   name   = "${var.name}-app"
   role   = aws_iam_role.lambda.id
@@ -173,13 +215,13 @@ resource "aws_lambda_function" "this" {
   }
 
   environment {
-    variables = {
+    variables = merge({
       VECTOR_BACKEND         = "s3vectors"
       BEDROCK_LLM_MODEL_ID   = var.bedrock_llm_model_id
       BEDROCK_EMBED_MODEL_ID = var.bedrock_embed_model_id
       S3_VECTOR_BUCKET       = var.s3_vector_bucket
       S3_VECTOR_INDEX        = var.s3_vector_index
-    }
+    }, local.mcp_env)
   }
 
   depends_on = [

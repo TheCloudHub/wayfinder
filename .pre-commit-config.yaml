@@ -1,0 +1,45 @@
+# Shift-left: run the same gates as CI before code leaves your machine.
+#   pip install pre-commit ruff bandit && brew install gitleaks terraform
+#   pre-commit install
+# Hooks are local (the tools you already have), so versions match CI's pins.
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (staged secrets)
+        entry: gitleaks protect --staged --redact --verbose
+        language: system
+        pass_filenames: false
+
+      - id: no-local-mcp-config
+        name: block local MCP config (may reference secrets)
+        entry: "mcp_servers.json is local-only; use mcp_servers.example.json"
+        language: fail
+        files: ^mcp_servers\.json$
+
+      - id: ruff
+        name: ruff (error-class rules, as CI)
+        entry: ruff check --select E9,F,B
+        language: system
+        types: [python]
+
+      - id: bandit
+        name: bandit (Python SAST, as CI)
+        entry: bandit -q -ll
+        language: system
+        types: [python]
+        files: ^(backend|scripts)/
+
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: terraform fmt -check -recursive deploy/
+        language: system
+        pass_filenames: false
+        files: \.tf$
+
+      - id: pytest
+        name: unit tests (Bedrock faked, no AWS)
+        entry: python -m pytest -q
+        language: system
+        pass_filenames: false
+        types: [python]
