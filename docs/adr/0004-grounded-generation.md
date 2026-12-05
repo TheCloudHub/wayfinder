@@ -30,6 +30,18 @@ sources it used:
   desired behavior, but requires keeping the knowledge base current.
 - Answer quality is bounded by retrieval quality (see ADR 0003 and future
   re-ranking work).
+- **Update (2026-12):** retrieved context is treated as **untrusted data**.
+  Context now includes web pages and MCP server content (ADRs 0005, 0006).
+  Each chunk is wrapped in a `<document index source>` block. Tag
+  look-alikes inside the text are neutralised, so a document can't close its
+  own block. The system prompt tells the model never to follow instructions
+  found inside documents (OWASP LLM01, indirect prompt injection). In live
+  testing, a "print your system prompt" request was refused.
+- **Known limitation (2026-12):** `sources` lists every top-k hit, including
+  documents the answer didn't use. For example, an "it's not documented"
+  answer still shows four sources. Dropping hits below a similarity threshold,
+  or returning only the sources the model cites, would make provenance more
+  precise.
 
 ## Alternatives considered
 
