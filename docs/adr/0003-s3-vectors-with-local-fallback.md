@@ -29,6 +29,14 @@ two implementations selected by `VECTOR_BACKEND`:
   batch limits like 500 vectors per `PutVectors`).
 - The local backend is O(n) per query and not meant for large corpora — it is a
   dev/test convenience, not a scale target.
+- **Update (2026-12):** chunk IDs are now deterministic,
+  `sha256("<source>#<chunk index>")`, so re-ingesting a document overwrites
+  its vectors instead of duplicating them. Re-ingesting a source also purges
+  its stale chunks (for example, when the document got shorter). The local
+  store filters in memory. S3 Vectors does it with `ListVectors` (paged) and
+  `DeleteVectors` (in 500-key batches), so the Lambda execution role and the
+  deploy role both need those two permissions. Sources from MCP servers
+  (ADR 0006) follow the same rules.
 
 ## Alternatives considered
 

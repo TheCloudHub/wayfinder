@@ -10,6 +10,8 @@ Onboarding RAG system, using lightweight [ADRs](https://adr.github.io/).
 | [0003](0003-s3-vectors-with-local-fallback.md) | Amazon S3 Vectors with a local fallback backend | Accepted |
 | [0004](0004-grounded-generation.md) | Strictly grounded generation with source citations | Accepted |
 | [0005](0005-offline-ingestion.md) | Offline ingestion of docs and URLs (no live tool calls) | Accepted |
+| [0006](0006-mcp-servers-as-ingestion-source.md) | MCP servers as an ingestion source, secure by default | Accepted |
+| [0007](0007-lambda-deployment-and-guarded-cd.md) | Serverless deployment on Lambda with a guarded CD pipeline | Accepted |
 
 ## Format
 
