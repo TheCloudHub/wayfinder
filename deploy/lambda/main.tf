@@ -3,7 +3,7 @@ data "aws_region" "current" {}
 
 locals {
   account_id = data.aws_caller_identity.current.account_id
-  region     = data.aws_region.current.name
+  region     = data.aws_region.current.region # `.name` is deprecated in AWS provider v6
 
   s3vectors_bucket_arn = "arn:aws:s3vectors:${local.region}:${local.account_id}:bucket/${var.s3_vector_bucket}"
 

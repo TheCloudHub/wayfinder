@@ -4,7 +4,7 @@ A retrieval-augmented generation (RAG) assistant for developer onboarding. It
 answers questions from your org-wide knowledge base plus Azure, GCP, AWS usage
 guides and AWS FinOps guardrails.
 
-- **Stack:** Python, FastAPI, LangChain
+- **Stack:** Python 3.14, FastAPI, LangChain text splitters
 - **LLM + embeddings:** AWS Bedrock (Amazon Nova 2 Lite via Converse + Titan Text Embeddings v2)
 - **Vector store:** Amazon S3 Vectors, with a local JSON/numpy fallback for dev
 - **UI:** REST API + a Claude/Zara-inspired chat interface

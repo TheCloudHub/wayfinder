@@ -24,6 +24,10 @@ the same FastAPI app to keep the deployment single-process.
   upgrade path to richer retrievers without rewriting the pipeline.
 - Adds LangChain as a dependency surface; we use only a small, stable part of it
   to limit churn risk.
+- **Update (2026-12):** only `langchain-text-splitters` is installed. The
+  unused `langchain`, `langchain-aws` and `langchain-community` packages were
+  removed to shrink the Lambda image and the vulnerability surface. Re-add a
+  package only when code imports it.
 
 ## Alternatives considered
 
