@@ -38,7 +38,7 @@ def answer(question: str, top_k: int | None = None) -> dict:
 
     if not hits:
         return {
-            "answer": "The knowledge base is empty. Ingest documents first via /ingest.",
+            "answer": "The knowledge base is empty. Ingest documents first (POST /api/ingest/local or scripts/ingest_docs.py).",
             "sources": [],
         }
 

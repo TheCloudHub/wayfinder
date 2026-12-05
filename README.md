@@ -5,14 +5,14 @@ answers questions from your org-wide knowledge base plus Azure, GCP, AWS usage
 guides and AWS FinOps guardrails.
 
 - **Stack:** Python, FastAPI, LangChain
-- **LLM + embeddings:** AWS Bedrock (Anthropic Claude + Titan Embeddings)
+- **LLM + embeddings:** AWS Bedrock (Amazon Nova 2 Lite via Converse + Titan Text Embeddings v2)
 - **Vector store:** Amazon S3 Vectors, with a local JSON/numpy fallback for dev
 - **UI:** REST API + a Claude/Zara-inspired chat interface
 
 ## Architecture
 
 ```
-frontend/ (chat UI)  ──▶  FastAPI  ──▶  rag.py ──▶ Bedrock (Claude)
+frontend/ (chat UI)  ──▶  FastAPI  ──▶  rag.py ──▶ Bedrock (Nova 2 Lite)
                                           │
                              embed (Titan)│
                                           ▼
@@ -42,7 +42,7 @@ aws sso login --profile dev
 export AWS_PROFILE=dev          # or set AWS_PROFILE in .env
 ```
 
-Ensure the Claude and Titan models are enabled in the Bedrock console for your
+Ensure the Nova and Titan models are enabled in the Bedrock console for your
 region.
 
 ## Ingest the knowledge base
@@ -107,3 +107,14 @@ re-run ingestion. The subfolder name becomes the `category` tag.
   instructed to say when something isn't documented rather than guess.
 - For live tool docs, prefer official documentation URLs and re-ingest
   periodically to keep answers current.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest -q      # Bedrock is faked; no AWS credentials needed
+```
+
+Re-running ingestion is idempotent: chunk ids are derived from
+`(source, chunk index)`, so re-ingesting a document overwrites its vectors
+instead of duplicating them.

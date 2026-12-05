@@ -36,10 +36,13 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt ruff
+          pip install -r requirements.txt ruff pytest
 
       - name: Lint (error-class rules)
         run: ruff check --select E9,F,B --output-format=github .
+
+      - name: Unit tests (Bedrock faked, no AWS calls)
+        run: python -m pytest -q
 
       - name: Byte-compile
         run: python -m compileall -q backend scripts

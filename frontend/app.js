@@ -33,17 +33,23 @@ clearBtn.addEventListener("click", () => {
   welcome.style.display = "block";
 });
 
-// Minimal, safe markdown-ish rendering (escaped first, then limited formatting).
-function renderText(text) {
-  const escaped = text
+function escapeHtml(text) {
+  return String(text)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-  return escaped
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Minimal, safe markdown-ish rendering (escaped first, then limited formatting).
+function renderText(text) {
+  return escapeHtml(text)
     .replace(/```([\s\S]*?)```/g, "<pre><code>$1</code></pre>")
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/^\s*[-*]\s+(.*)$/gm, "<li>$1</li>")
-    .replace(/(<li>[\s\S]*?<\/li>)/g, "<ul>$1</ul>")
+    // Wrap each run of consecutive list items in ONE <ul> (not one per item).
+    .replace(/(?:<li>.*<\/li>\n?)+/g, (run) => `<ul>${run.replace(/\n/g, "")}</ul>`)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\n{2,}/g, "<br/><br/>")
     .replace(/\n/g, "<br/>");
@@ -65,11 +71,18 @@ function addMessage(role, text, sources) {
     if (sources && sources.length) {
       const s = document.createElement("div");
       s.className = "sources";
-      s.innerHTML =
-        '<div class="sources-title">Sources</div>' +
-        sources
-          .map((src) => `<span class="source-pill">${src.source}</span>`)
-          .join("");
+      // Source names can come from ingested URLs: build with textContent, never
+      // innerHTML, to avoid stored XSS.
+      const title = document.createElement("div");
+      title.className = "sources-title";
+      title.textContent = "Sources";
+      s.appendChild(title);
+      for (const src of sources) {
+        const pill = document.createElement("span");
+        pill.className = "source-pill";
+        pill.textContent = src.source;
+        s.appendChild(pill);
+      }
       body.appendChild(s);
     }
   } else {
@@ -103,7 +116,11 @@ async function sendMessage(question) {
     typingEl.remove();
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      addMessage("assistant", `⚠️ ${err.detail || "Something went wrong."}`);
+      // FastAPI 422s return detail as an array of {msg, ...} objects.
+      const detail = Array.isArray(err.detail)
+        ? err.detail.map((d) => d.msg).join("; ")
+        : err.detail;
+      addMessage("assistant", `⚠️ ${detail || "Something went wrong."}`);
       return;
     }
     const data = await res.json();

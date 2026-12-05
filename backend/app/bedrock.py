@@ -2,6 +2,12 @@
 
 Uses the boto3 ``bedrock-runtime`` client directly so the system works even
 when higher-level LangChain integrations lag behind new model versions.
+
+Retries are delegated to botocore's built-in retry handler (``adaptive`` mode),
+which only retries transient/throttling errors and applies client-side rate
+limiting. Stacking an extra retry decorator on top would multiply attempts and
+also retry non-retryable errors such as ``AccessDeniedException`` or
+``ValidationException``.
 """
 from __future__ import annotations
 
@@ -10,7 +16,6 @@ from functools import lru_cache
 
 import boto3
 from botocore.config import Config
-from tenacity import retry, stop_after_attempt, wait_exponential
 
 from .config import settings
 
@@ -23,14 +28,25 @@ def _bedrock_runtime():
     )
     return session.client(
         "bedrock-runtime",
-        config=Config(retries={"max_attempts": 3, "mode": "adaptive"}),
+        config=Config(
+            retries={"max_attempts": 5, "mode": "adaptive"},
+            connect_timeout=5,
+            read_timeout=60,
+        ),
     )
 
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, max=10))
 def embed_text(text: str) -> list[float]:
     """Return an embedding vector for a single piece of text (Titan v2)."""
-    body = json.dumps({"inputText": text, "dimensions": settings.bedrock_embed_dim})
+    body = json.dumps(
+        {
+            "inputText": text,
+            "dimensions": settings.bedrock_embed_dim,
+            # Unit-length vectors; AWS recommends normalized output for RAG /
+            # cosine similarity. Explicit so queries and docs always match.
+            "normalize": True,
+        }
+    )
     resp = _bedrock_runtime().invoke_model(
         modelId=settings.bedrock_embed_model_id,
         body=body,
@@ -46,9 +62,8 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     return [embed_text(t) for t in texts]
 
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, max=10))
 def chat(system_prompt: str, user_prompt: str) -> str:
-    """Generate an answer using the Bedrock Converse API (Anthropic Claude)."""
+    """Generate an answer using the Bedrock Converse API."""
     resp = _bedrock_runtime().converse(
         modelId=settings.bedrock_llm_model_id,
         system=[{"text": system_prompt}],
