@@ -6,6 +6,9 @@ locals {
   region     = data.aws_region.current.name
 
   s3vectors_bucket_arn = "arn:aws:s3vectors:${local.region}:${local.account_id}:bucket/${var.s3_vector_bucket}"
+
+  # Opt-in: run the Lambda inside a VPC so its egress is network-controlled.
+  use_vpc = length(var.vpc_subnet_ids) > 0
 }
 
 # ── Container registry ───────────────────────────────────────────────────────
@@ -86,6 +89,9 @@ data "aws_iam_policy_document" "app" {
       "s3vectors:PutVectors",
       "s3vectors:QueryVectors",
       "s3vectors:GetVectors",
+      # Re-ingest removes stale chunks of a shrunk document.
+      "s3vectors:ListVectors",
+      "s3vectors:DeleteVectors",
     ]
     resources = [
       local.s3vectors_bucket_arn,
@@ -98,6 +104,45 @@ resource "aws_iam_role_policy" "app" {
   name   = "${var.name}-app"
   role   = aws_iam_role.lambda.id
   policy = data.aws_iam_policy_document.app.json
+}
+
+# ── Optional VPC egress restriction ──────────────────────────────────────────
+# Defence in depth for URL ingestion (SSRF): the app already blocks non-public
+# targets, and in a VPC the security group additionally limits egress to the
+# web ports and CIDRs you allow. Subnets must be PRIVATE with a NAT gateway (or
+# VPC endpoints for Bedrock / S3 Vectors) so the function can reach AWS APIs.
+resource "aws_security_group" "lambda" {
+  count       = local.use_vpc ? 1 : 0
+  name        = "${var.name}-lambda"
+  description = "Wayfinder Lambda: no ingress; egress limited to HTTP(S)."
+  vpc_id      = var.vpc_id
+  tags        = var.tags
+}
+
+resource "aws_vpc_security_group_egress_rule" "https" {
+  for_each          = local.use_vpc ? toset(var.egress_allowed_cidrs) : toset([])
+  security_group_id = aws_security_group.lambda[0].id
+  description       = "HTTPS (AWS APIs via NAT/endpoints, docs ingestion)"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = each.value
+}
+
+resource "aws_vpc_security_group_egress_rule" "http" {
+  for_each          = local.use_vpc && var.allow_http_egress ? toset(var.egress_allowed_cidrs) : toset([])
+  security_group_id = aws_security_group.lambda[0].id
+  description       = "Plain HTTP docs ingestion (disable with allow_http_egress=false)"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+  cidr_ipv4         = each.value
+}
+
+resource "aws_iam_role_policy_attachment" "vpc" {
+  count      = local.use_vpc ? 1 : 0
+  role       = aws_iam_role.lambda.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
 }
 
 # ── Logs ─────────────────────────────────────────────────────────────────────
@@ -119,6 +164,14 @@ resource "aws_lambda_function" "this" {
   timeout       = var.timeout
   publish       = true
 
+  dynamic "vpc_config" {
+    for_each = local.use_vpc ? [1] : []
+    content {
+      subnet_ids         = var.vpc_subnet_ids
+      security_group_ids = [aws_security_group.lambda[0].id]
+    }
+  }
+
   environment {
     variables = {
       VECTOR_BACKEND         = "s3vectors"
@@ -129,8 +182,12 @@ resource "aws_lambda_function" "this" {
     }
   }
 
-  depends_on = [aws_cloudwatch_log_group.this, aws_ecr_repository_policy.lambda_pull]
-  tags       = var.tags
+  depends_on = [
+    aws_cloudwatch_log_group.this,
+    aws_ecr_repository_policy.lambda_pull,
+    aws_iam_role_policy_attachment.vpc,
+  ]
+  tags = var.tags
 }
 
 resource "aws_lambda_alias" "live" {
@@ -153,9 +210,23 @@ resource "aws_lambda_function_url" "this" {
   qualifier          = aws_lambda_alias.live[0].name
   authorization_type = var.function_url_auth_type
 
-  cors {
-    allow_origins = ["*"]
-    allow_methods = ["*"]
-    allow_headers = ["*"]
+  # CORS is configured on the Function URL only (AWS recommends this over
+  # app-sent headers, which would be duplicated). No origins configured = no
+  # CORS headers at all = browsers on other origins cannot read responses. The
+  # bundled UI is same-origin and SigV4 callers (scripts/call_api.sh) need none.
+  dynamic "cors" {
+    for_each = length(var.function_url_cors_allow_origins) > 0 ? [1] : []
+    content {
+      allow_origins = var.function_url_cors_allow_origins
+      allow_methods = ["GET", "POST"]
+      allow_headers = [
+        "content-type",
+        "authorization",
+        "x-amz-date",
+        "x-amz-security-token",
+        "x-amz-content-sha256",
+      ]
+      max_age = 3600
+    }
   }
 }

@@ -13,3 +13,14 @@ provisioned_concurrency = 0
 
 # AWS_IAM = signed requests only. Set to "NONE" to expose a PUBLIC URL.
 function_url_auth_type = "AWS_IAM"
+
+# Browser origins allowed by Function URL CORS. Keep empty (default) unless a
+# UI on ANOTHER origin must call the API. Exact origins only, no "*".
+# function_url_cors_allow_origins = ["https://wayfinder.internal.example.com"]
+
+# Optional: run in private subnets (NAT or VPC endpoints required) so egress
+# is limited by a security group. Also set enable_lambda_vpc=true in bootstrap.
+# vpc_id               = "vpc-0123456789abcdef0"
+# vpc_subnet_ids       = ["subnet-aaa", "subnet-bbb"]
+# egress_allowed_cidrs = ["0.0.0.0/0"]
+# allow_http_egress    = false

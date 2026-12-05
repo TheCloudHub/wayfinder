@@ -36,8 +36,6 @@ def _patch_client(monkeypatch, handler, allowed_hosts):
 
     from backend.app import ingest
 
-    real_client = httpx.Client
-
     def fake_validate(url):
         from urllib.parse import urlsplit
 
@@ -46,7 +44,9 @@ def _patch_client(monkeypatch, handler, allowed_hosts):
 
     monkeypatch.setattr(ingest, "_validate_public_url", fake_validate)
     monkeypatch.setattr(
-        ingest.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
+        ingest,
+        "_safe_client",
+        lambda: httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False),
     )
     return ingest
 
@@ -72,3 +72,69 @@ def test_public_redirect_is_followed_and_text_extracted(monkeypatch):
 
     ingest = _patch_client(monkeypatch, handler, {"docs.example.com"})
     assert ingest.fetch_url_text("https://docs.example.com/old") == "Hello docs"
+
+
+# ── Connect-time pinning (DNS rebinding / TOCTOU) ───────────────────────────
+def test_connect_time_guard_blocks_even_if_precheck_is_bypassed(monkeypatch):
+    """Simulates a rebinding attacker whose name passed the pre-check: the
+    pinned backend re-resolves at connect time and refuses a loopback target,
+    so no socket is ever opened to it."""
+    import http.server
+    import threading
+
+    from backend.app import ingest
+
+    hits = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"<main>internal secret</main>")
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(ingest, "_validate_public_url", lambda url: None)
+        with pytest.raises(UnsafeURLError):
+            ingest.fetch_url_text(f"http://localhost:{server.server_address[1]}/")
+        assert hits == []  # the internal server was never reached
+    finally:
+        server.shutdown()
+
+
+def test_socket_is_opened_to_the_validated_ip_not_the_hostname(monkeypatch):
+    import socket
+
+    import httpcore
+
+    from backend.app import ingest
+
+    def fake_getaddrinfo(host, port, *a, **kw):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    connected = []
+
+    def fake_connect(self, host, port, **kw):
+        connected.append((host, port))
+        raise httpcore.ConnectError("stop here")
+
+    monkeypatch.setattr(ingest.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
+    backend = ingest._PinnedPublicBackend()
+    with pytest.raises(httpcore.ConnectError):
+        backend.connect_tcp("docs.example.com", 443)
+    assert connected == [("93.184.216.34", 443)]
+
+
+def test_pinned_client_ignores_proxy_env(monkeypatch):
+    from backend.app import ingest
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.1:3128")
+    client = ingest._safe_client()
+    assert client._mounts == {}  # no env proxy mounted; pinned transport is used
+    assert isinstance(client._transport, ingest._PinnedTransport)

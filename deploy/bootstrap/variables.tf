@@ -35,6 +35,12 @@ variable "state_bucket_name" {
   description = "Globally-unique S3 bucket name for Terraform state."
 }
 
+variable "enable_lambda_vpc" {
+  type        = bool
+  description = "Grant the deploy role the EC2 permissions needed to run the Lambda in a VPC."
+  default     = false
+}
+
 variable "tags" {
   type        = map(string)
   description = "Tags applied to all resources."

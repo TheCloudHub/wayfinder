@@ -69,6 +69,48 @@ variable "function_url_auth_type" {
   }
 }
 
+variable "function_url_cors_allow_origins" {
+  type        = list(string)
+  description = "Exact origins (scheme://host[:port]) allowed to call the Function URL from a browser. Empty = no CORS (same-origin only). Wildcards are rejected."
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for o in var.function_url_cors_allow_origins : can(regex("^https?://[^*/\\s]+$", o))
+    ])
+    error_message = "Each origin must be an exact scheme://host[:port] with no path or '*' wildcard."
+  }
+}
+
+variable "vpc_subnet_ids" {
+  type        = list(string)
+  description = "Private subnet ids (with NAT or VPC endpoints) to run the Lambda in. Empty = no VPC (default)."
+  default     = []
+}
+
+variable "vpc_id" {
+  type        = string
+  description = "VPC id for the Lambda security group. Required when vpc_subnet_ids is set."
+  default     = ""
+
+  validation {
+    condition     = length(var.vpc_subnet_ids) == 0 || var.vpc_id != ""
+    error_message = "vpc_id must be set when vpc_subnet_ids is non-empty."
+  }
+}
+
+variable "egress_allowed_cidrs" {
+  type        = list(string)
+  description = "IPv4 CIDRs the Lambda may reach on 443 (and 80 if allowed) when in a VPC."
+  default     = ["0.0.0.0/0"]
+}
+
+variable "allow_http_egress" {
+  type        = bool
+  description = "Also allow plain-HTTP (port 80) egress when in a VPC, for http:// docs URLs."
+  default     = false
+}
+
 variable "log_retention_days" {
   type        = number
   description = "CloudWatch log retention in days."

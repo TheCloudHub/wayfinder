@@ -6,6 +6,7 @@ import socket
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
+import httpcore
 import httpx
 from bs4 import BeautifulSoup
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -76,10 +77,35 @@ class UnsafeURLError(ValueError):
     """Raised when a URL targets a non-public address or a disallowed scheme."""
 
 
-def _validate_public_url(url: str) -> None:
-    """SSRF guard (OWASP): allow only http(s) URLs whose host resolves solely to
-    public (globally routable) addresses. Blocks loopback, RFC1918, link-local
+def _resolve_public_ips(host: str, port: int) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Resolve ``host`` and return its addresses, failing closed unless EVERY
+    address is public (globally routable). Blocks loopback, RFC1918, link-local
     (incl. the 169.254.169.254 metadata endpoint), CGNAT, multicast, etc.
+    """
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:  # fail closed on DNS errors
+        raise UnsafeURLError(f"cannot resolve host {host!r}") from exc
+    ips = []
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        if not ip.is_global:
+            raise UnsafeURLError(f"host {host!r} resolves to non-public address {ip}")
+        if ip not in ips:
+            ips.append(ip)
+    if not ips:
+        raise UnsafeURLError(f"host {host!r} has no addresses")
+    return ips
+
+
+def _validate_public_url(url: str) -> None:
+    """Early, cheap rejection of obviously unsafe URLs (OWASP SSRF guidance):
+    http(s) only, no embedded credentials, host must resolve to public IPs.
+
+    This check alone is NOT sufficient (the client would resolve DNS again);
+    the real enforcement is :class:`_PinnedPublicBackend` at connect time.
     """
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
@@ -88,30 +114,61 @@ def _validate_public_url(url: str) -> None:
         raise UnsafeURLError("URL has no host")
     if parts.username or parts.password:
         raise UnsafeURLError("credentials in URL are not allowed")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    try:
-        infos = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:  # fail closed on DNS errors
-        raise UnsafeURLError(f"cannot resolve host {parts.hostname!r}") from exc
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-        if getattr(ip, "ipv4_mapped", None):
-            ip = ip.ipv4_mapped
-        if not ip.is_global:
-            raise UnsafeURLError(f"host {parts.hostname!r} resolves to non-public address {ip}")
+    _resolve_public_ips(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+
+
+class _PinnedPublicBackend(httpcore.SyncBackend):
+    """httpcore network backend that closes the DNS-rebinding / TOCTOU gap.
+
+    The hostname is resolved and validated *at connect time*, and the socket
+    is opened to one of those validated IPs: no second, unchecked DNS lookup
+    happens. TLS is unaffected: httpcore still passes the original hostname as
+    ``server_hostname``, so SNI and certificate verification use the real name.
+    """
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        last_exc: Exception | None = None
+        for ip in _resolve_public_ips(host, port):
+            try:
+                return super().connect_tcp(
+                    str(ip), port, timeout=timeout, local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except httpcore.ConnectError as exc:  # try the next validated address
+                last_exc = exc
+        raise last_exc or httpcore.ConnectError(f"could not connect to {host}")
+
+
+class _PinnedTransport(httpx.HTTPTransport):
+    """httpx transport whose connection pool uses :class:`_PinnedPublicBackend`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=httpx.create_ssl_context(),
+            network_backend=_PinnedPublicBackend(),
+        )
+
+
+def _safe_client() -> httpx.Client:
+    # trust_env=False: never route through an env-configured proxy, which would
+    # do its own (unchecked) DNS resolution and bypass the pinned backend.
+    return httpx.Client(
+        transport=_PinnedTransport(),
+        trust_env=False,
+        follow_redirects=False,
+        timeout=30.0,
+        headers={"User-Agent": "rag-onboarding/1.0"},
+    )
 
 
 def fetch_url_text(url: str) -> str:
     """Fetch a web page and return readable text content.
 
-    Redirects are followed manually so every hop is re-validated against the
-    SSRF guard, and the body is size-capped.
+    Redirects are followed manually so every hop is re-validated, connections
+    are pinned to validated public IPs, and the body is size-capped.
     """
-    with httpx.Client(
-        follow_redirects=False,
-        timeout=30.0,
-        headers={"User-Agent": "rag-onboarding/1.0"},
-    ) as client:
+    with _safe_client() as client:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
             _validate_public_url(current)
