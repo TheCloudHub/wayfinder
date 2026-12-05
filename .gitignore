@@ -17,3 +17,6 @@ crash.log
 .terraform.lock.hcl
 override.tf
 override.tf.json
+
+# Local MCP data-source config (may reference secrets)
+mcp_servers.json

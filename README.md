@@ -58,6 +58,71 @@ python scripts/ingest_docs.py --url https://docs.aws.amazon.com/... --category a
 You can also trigger ingestion via the API (`POST /api/ingest/local`,
 `POST /api/ingest/urls`).
 
+### MCP servers as a data source
+
+Wayfinder can act as an MCP client and ingest content from any number of MCP
+servers: their **resources** (filtered by URI glob) and the output of
+configured **read-only tools**. Each server's documents get sources like
+`mcp://<server>/<resource-uri>`, so re-ingesting replaces them cleanly.
+
+1. Copy `mcp_servers.example.json` to `mcp_servers.json` (gitignored) and
+   edit it, or put the same JSON in `MCP_SERVERS_JSON` (this is how the Lambda
+   gets it).
+2. Ingest:
+
+```bash
+python scripts/ingest_docs.py --mcp               # all configured servers
+python scripts/ingest_docs.py --mcp confluence    # just these
+```
+
+`POST /api/ingest/mcp` (`{"servers": ["confluence"]}`, empty for all) and
+`GET /api/ingest/mcp/servers` exist too, but are **disabled by default**
+(`MCP_INGEST_API_ENABLED=false`).
+
+**Security model** (OWASP API Top 10, SSRF Prevention, LLM Top 10):
+
+| Control | Default | Why |
+| --- | --- | --- |
+| Targets come only from operator config; the API takes server *names* | always | no caller-supplied URLs or commands (SSRF, injection) |
+| HTTPS only; every connection pinned to validated public IPs; no env proxies | on | SSRF / DNS rebinding; `MCP_ALLOW_PRIVATE_NETWORK=true` is for local dev only |
+| Only tools annotated `readOnlyHint: true` (and not destructive) are called | always | least privilege: ingestion never changes anything on the server |
+| stdio servers (spawn a local process) | **off** (`MCP_ALLOW_STDIO`) | least privilege; off in Lambda. When on, the child gets only `PATH` + the env you list, never our AWS credentials |
+| Ingest API endpoints | **off** (`MCP_INGEST_API_ENABLED`) | Terraform refuses to enable them unless the Function URL uses `AWS_IAM` |
+| Secrets as `${ssm:/wayfinder/mcp/...}` or `${ENV}` references | required in Terraform | tokens never sit in config, Lambda env vars, Terraform state, logs or responses. The Lambda can read only `/wayfinder/mcp/*` |
+| No sampling / elicitation / roots offered to servers | always | a server cannot drive our model or read our files |
+| Caps: 500k chars/document, 5M chars/server, `max_resources`, `timeout_seconds` | on | bounded cost (API4) |
+| Retrieved text is fenced in `<document>` tags and treated as untrusted | always | indirect prompt injection (LLM01) |
+
+Store a token for the Lambda:
+
+```bash
+aws ssm put-parameter --type SecureString \
+  --name /wayfinder/mcp/confluence-token --value '<token>'
+```
+
+then reference it in the config as
+`"Authorization": "Bearer ${ssm:/wayfinder/mcp/confluence-token}"` and set the
+`MCP_SERVERS_JSON` repository variable (Settings → Variables) before running
+the Deploy workflow.
+
+**Errors are specific.** Every failure has a stable `code` and an actionable
+message, without echoing raw exception text, internal IPs or secret values
+(full detail goes to the server log):
+
+| code | meaning |
+| --- | --- |
+| `config_invalid` | the server config failed validation |
+| `secret_missing` / `secret_forbidden` / `secret_unreadable` | a `${...}` reference is unset, outside `MCP_SSM_PREFIX`, or access was denied |
+| `stdio_disabled` / `command_not_found` | stdio is off, or its command isn't on `PATH` |
+| `url_not_https` / `url_not_public` / `dns_failed` | URL rejected by the SSRF guard, or the host doesn't resolve |
+| `tls_failed` / `connect_failed` / `timeout` | network-level failures |
+| `auth_failed` (401) / `forbidden` (403) / `endpoint_not_found` (404/405) / `rate_limited` (429) / `server_http_error` | HTTP status from the server |
+| `protocol_error` | malformed response, or an MCP error from the server |
+| `resource_not_found` / `resource_read_failed` | one resource could not be read (the rest continue) |
+| `tool_not_found` / `tool_not_readonly` / `tool_error` / `tool_call_failed` | tool missing, refused for least privilege, or it failed |
+| `doc_too_large` / `budget_exhausted` | size caps hit |
+| `unknown_server` | the request named a server that isn't configured |
+
 ### Re-ingesting is safe (stable chunk IDs)
 
 Each chunk's ID is derived from its source and position

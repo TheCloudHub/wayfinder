@@ -1,0 +1,23 @@
+{
+  "servers": [
+    {
+      "name": "confluence",
+      "transport": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${CONFLUENCE_MCP_TOKEN}" },
+      "category": "confluence",
+      "include": ["confluence://ENG/*"],
+      "max_resources": 200
+    },
+    {
+      "name": "runbooks",
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@acme/runbooks-mcp"],
+      "env": { "RUNBOOKS_TOKEN": "${RUNBOOKS_TOKEN}" },
+      "category": "runbooks",
+      "resources": false,
+      "tools": [{ "name": "get_runbook", "arguments": { "team": "platform" } }]
+    }
+  ]
+}

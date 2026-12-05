@@ -13,6 +13,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .bedrock import embed_batch
 from .config import ROOT_DIR, settings
+from .mcp_source import collect_documents, load_servers
 from .vectorstore import Chunk, get_vector_store
 
 TEXT_EXTENSIONS = {".md", ".markdown", ".txt", ".rst"}
@@ -196,6 +197,30 @@ def fetch_url_text(url: str) -> str:
         tag.decompose()
     main = soup.find("main") or soup.find("article") or soup.body or soup
     return "\n".join(line.strip() for line in main.get_text("\n").splitlines() if line.strip())
+
+
+def ingest_mcp(server_names: list[str] | None = None) -> dict:
+    """Ingest resources / tool output from configured MCP servers.
+
+    ``server_names`` selects servers by name; ``None`` means all configured.
+    """
+    servers = load_servers()
+    if not servers:
+        return {"chunks": 0, "ingested": [], "errors": [], "message": "No MCP servers configured"}
+    unknown = sorted(set(server_names or []) - servers.keys())
+    if unknown:
+        return {"chunks": 0, "ingested": [], "errors": [
+            {"server": n, "code": "unknown_server", "error": f"no MCP server named {n!r} is configured"}
+            for n in unknown
+        ]}
+    selected = [servers[n] for n in server_names] if server_names else list(servers.values())
+
+    docs, _ok, errors = collect_documents(selected)
+    all_chunks: list[Chunk] = []
+    for source, text, category in docs:
+        all_chunks.extend(_chunk(text, source=source, extra={"category": category}))
+    stored = _embed_and_store(all_chunks)
+    return {"ingested": [source for source, _, _ in docs], "chunks": stored, "errors": errors}
 
 
 def ingest_urls(urls: list[str], category: str = "web") -> dict:

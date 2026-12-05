@@ -59,7 +59,7 @@ jobs:
           sys.modules["backend.app.bedrock"] = fake
           import importlib
           for m in ["backend.app.config", "backend.app.vectorstore",
-                    "backend.app.ingest", "backend.app.rag",
+                    "backend.app.ingest", "backend.app.mcp_source", "backend.app.rag",
                     "backend.app.main", "backend.app.lambda_handler"]:
               importlib.import_module(m)
           print("imports OK")

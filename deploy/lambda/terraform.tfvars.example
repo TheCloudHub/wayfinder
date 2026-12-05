@@ -18,6 +18,15 @@ function_url_auth_type = "AWS_IAM"
 # UI on ANOTHER origin must call the API. Exact origins only, no "*".
 # function_url_cors_allow_origins = ["https://wayfinder.internal.example.com"]
 
+# Optional: MCP servers as a data source (see mcp_servers.example.json).
+# Store tokens as SSM SecureStrings under /wayfinder/mcp/ and reference them:
+#   aws ssm put-parameter --type SecureString --name /wayfinder/mcp/confluence-token --value ...
+# mcp_servers_json = jsonencode({ servers = [{
+#   name = "confluence", url = "https://mcp.example.com/mcp", category = "confluence",
+#   headers = { Authorization = "Bearer $${ssm:/wayfinder/mcp/confluence-token}" }
+# }] })
+# mcp_ingest_api_enabled = false   # true only with function_url_auth_type = "AWS_IAM"
+
 # Optional: run in private subnets (NAT or VPC endpoints required) so egress
 # is limited by a security group. Also set enable_lambda_vpc=true in bootstrap.
 # vpc_id               = "vpc-0123456789abcdef0"
