@@ -2,8 +2,6 @@ data "aws_caller_identity" "current" {}
 
 locals {
   account_id     = data.aws_caller_identity.current.account_id
-  repo_sub       = "repo:${var.github_org}/${var.github_repo}"
-  state_bucket   = var.state_bucket_name
   state_bucket_a = "arn:aws:s3:::${var.state_bucket_name}"
 }
 
