@@ -31,7 +31,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install dependencies
         run: |
@@ -123,7 +123,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       # GHAS-free static analysis (CodeQL code scanning needs Advanced Security,
       # which private org repos don't have). These run as normal CI gates.
@@ -131,6 +131,13 @@ jobs:
         run: |
           pip install --upgrade pip bandit
           bandit -r backend scripts -ll
+
+      # Known-vulnerability scan of the resolved Python dependency tree (PyPA
+      # pip-audit, OSV/PyPI advisory data). Fails on any known CVE.
+      - name: Dependency audit (pip-audit)
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
 
       - name: Lint workflows (actionlint)
         run: |

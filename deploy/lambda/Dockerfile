@@ -1,7 +1,9 @@
 # Lean Lambda container image for the Developer Onboarding RAG API.
 # Deps exceed the Lambda zip limit, so we ship a container image (Firecracker
 # microVM under the hood). Clients are cached at module scope for warm reuse.
-FROM public.ecr.aws/lambda/python:3.12
+# Python 3.14: GA on Lambda since Nov 2025. 3.15 is held back until it has
+# matured on Lambda (very recent GA / preview at the time of this bump).
+FROM public.ecr.aws/lambda/python:3.14
 
 # Install dependencies first for better layer caching.
 COPY requirements.txt ./

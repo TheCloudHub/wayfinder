@@ -186,8 +186,45 @@ data "aws_iam_policy_document" "deploy" {
       "s3vectors:PutVectors",
       "s3vectors:QueryVectors",
       "s3vectors:GetVectors",
+      "s3vectors:ListVectors",
+      "s3vectors:DeleteVectors",
     ]
     resources = ["arn:aws:s3vectors:${var.aws_region}:${local.account_id}:bucket/*"]
+  }
+
+  # Only when the Lambda runs in a VPC (deploy/lambda vpc_subnet_ids).
+  dynamic "statement" {
+    for_each = var.enable_lambda_vpc ? [1] : []
+    content {
+      sid = "Ec2Describe"
+      actions = [
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "ec2:DescribeNetworkInterfaces",
+      ]
+      resources = ["*"] # Describe* actions do not support resource scoping
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_lambda_vpc ? [1] : []
+    content {
+      sid = "Ec2LambdaSecurityGroup"
+      actions = [
+        "ec2:CreateSecurityGroup",
+        "ec2:DeleteSecurityGroup",
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:CreateTags",
+      ]
+      resources = [
+        "arn:aws:ec2:${var.aws_region}:${local.account_id}:security-group/*",
+        "arn:aws:ec2:${var.aws_region}:${local.account_id}:security-group-rule/*",
+        "arn:aws:ec2:${var.aws_region}:${local.account_id}:vpc/*",
+      ]
+    }
   }
 }
 

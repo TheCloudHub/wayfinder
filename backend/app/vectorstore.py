@@ -182,6 +182,43 @@ class S3VectorsStore:
                 indexName=self.index,
                 vectors=vectors[i : i + 500],
             )
+        # New vectors are written first, then stale ones removed, so a source
+        # is never missing from the index mid-ingest.
+        sources = {c.metadata.get("source") for c in chunks} - {None}
+        self.delete_stale(sources, keep_keys={c.id for c in chunks})
+
+    def delete_stale(self, sources: set[str], keep_keys: set[str]) -> int:
+        """Delete vectors of ``sources`` whose key is not in ``keep_keys``.
+
+        PutVectors overwrites matching keys, but when a document shrinks its
+        old trailing chunks (and any random-uuid keys written by older
+        versions) would otherwise stay searchable forever.
+        """
+        if not sources:
+            return 0
+        stale: list[str] = []
+        kwargs: dict[str, Any] = {
+            "vectorBucketName": self.bucket,
+            "indexName": self.index,
+            "returnMetadata": True,
+            "maxResults": 1000,
+        }
+        while True:
+            page = self._client.list_vectors(**kwargs)
+            for item in page.get("vectors", []):
+                source = (item.get("metadata") or {}).get("source")
+                if source in sources and item["key"] not in keep_keys:
+                    stale.append(item["key"])
+            token = page.get("nextToken")
+            if not token:
+                break
+            kwargs["nextToken"] = token
+        # DeleteVectors accepts up to 500 keys per call.
+        for i in range(0, len(stale), 500):
+            self._client.delete_vectors(
+                vectorBucketName=self.bucket, indexName=self.index, keys=stale[i : i + 500]
+            )
+        return len(stale)
 
     def search(self, embedding: list[float], top_k: int) -> list[SearchHit]:
         resp = self._client.query_vectors(
