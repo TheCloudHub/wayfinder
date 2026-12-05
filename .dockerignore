@@ -1,6 +1,8 @@
 # Ignore everything except what the image needs.
 .venv/
-data/
+# Keep the seed knowledge base so POST /api/ingest/local works in Lambda.
+data/*
+!data/knowledge_base/
 docs/
 scripts/
 *.md

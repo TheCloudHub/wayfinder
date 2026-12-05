@@ -10,8 +10,8 @@ Both expose the same small interface: ``ensure_ready``, ``upsert`` and
 """
 from __future__ import annotations
 
+import hashlib
 import json
-import math
 import uuid
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import boto3
+import numpy as np
 from botocore.exceptions import ClientError
 
 from .config import settings
@@ -28,7 +29,20 @@ from .config import settings
 class Chunk:
     text: str
     metadata: dict[str, Any] = field(default_factory=dict)
-    id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    id: str = ""
+
+    def __post_init__(self) -> None:
+        # Deterministic id from (source, chunk index) so re-ingesting the same
+        # document overwrites its previous vectors instead of duplicating them.
+        # S3 Vectors PutVectors overwrites on key collision; the local store
+        # upserts by id. Falls back to a random id when no source is known.
+        if not self.id:
+            source = self.metadata.get("source")
+            if source is not None:
+                raw = f"{source}#{self.metadata.get('chunk', 0)}"
+                self.id = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+            else:
+                self.id = uuid.uuid4().hex
 
 
 @dataclass
@@ -48,47 +62,69 @@ class VectorStore(Protocol):
 class LocalVectorStore:
     def __init__(self, path: Path):
         self.path = path
-        self._records: list[dict[str, Any]] = []
+        self._records: dict[str, dict[str, Any]] = {}
+        self._matrix: np.ndarray | None = None  # cached, row-normalized
         self._loaded = False
 
     def ensure_ready(self) -> None:
         if self._loaded:
             return
         if self.path.exists():
-            self._records = json.loads(self.path.read_text())
+            raw = json.loads(self.path.read_text() or "[]")
+            for rec in raw:
+                # Re-key by deterministic id: collapses duplicates left behind by
+                # older versions that assigned a random id on every ingest.
+                key = Chunk(text=rec["text"], metadata=rec.get("metadata", {})).id
+                rec["id"] = key
+                self._records[key] = rec
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._loaded = True
 
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
+        if len(chunks) != len(embeddings):
+            raise ValueError(f"{len(chunks)} chunks but {len(embeddings)} embeddings")
         self.ensure_ready()
-        for chunk, vector in zip(chunks, embeddings, strict=False):
-            self._records.append(
-                {
-                    "id": chunk.id,
-                    "vector": vector,
-                    "text": chunk.text,
-                    "metadata": chunk.metadata,
-                }
-            )
-        self.path.write_text(json.dumps(self._records))
+        # Drop stale chunks of any re-ingested source (e.g. a doc that shrank).
+        sources = {c.metadata.get("source") for c in chunks} - {None}
+        if sources:
+            self._records = {
+                k: r for k, r in self._records.items() if r["metadata"].get("source") not in sources
+            }
+        for chunk, vector in zip(chunks, embeddings, strict=True):
+            self._records[chunk.id] = {
+                "id": chunk.id,
+                "vector": vector,
+                "text": chunk.text,
+                "metadata": chunk.metadata,
+            }
+        self._matrix = None
+        # Atomic write: never leave a half-written store if the process dies.
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(list(self._records.values())))
+        tmp.replace(self.path)
 
     def search(self, embedding: list[float], top_k: int) -> list[SearchHit]:
         self.ensure_ready()
-        scored: list[SearchHit] = []
-        for rec in self._records:
-            score = _cosine(embedding, rec["vector"])
-            scored.append(SearchHit(text=rec["text"], score=score, metadata=rec["metadata"]))
-        scored.sort(key=lambda h: h.score, reverse=True)
-        return scored[:top_k]
-
-
-def _cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b, strict=False))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if na == 0 or nb == 0:
-        return 0.0
-    return dot / (na * nb)
+        if not self._records:
+            return []
+        records = list(self._records.values())
+        if self._matrix is None:
+            m = np.asarray([r["vector"] for r in records], dtype=np.float32)
+            norms = np.linalg.norm(m, axis=1, keepdims=True)
+            norms[norms == 0] = 1.0
+            self._matrix = m / norms
+        q = np.asarray(embedding, dtype=np.float32)
+        qn = np.linalg.norm(q)
+        if qn == 0:
+            return []
+        scores = self._matrix @ (q / qn)
+        k = min(top_k, len(records))
+        idx = np.argpartition(-scores, k - 1)[:k]
+        idx = idx[np.argsort(-scores[idx])]
+        return [
+            SearchHit(text=records[i]["text"], score=float(scores[i]), metadata=records[i]["metadata"])
+            for i in idx
+        ]
 
 
 # ── Amazon S3 Vectors backend ────────────────────────────────────────────────
@@ -102,8 +138,14 @@ class S3VectorsStore:
             region_name=settings.aws_region,
         )
         self._client = session.client("s3vectors")
+        self._ready = False
 
     def ensure_ready(self) -> None:
+        # Idempotent create calls are only needed once per execution
+        # environment; doing them on every chat request adds two control-plane
+        # round trips (and IAM create permissions) to the hot path.
+        if self._ready:
+            return
         try:
             self._client.create_vector_bucket(vectorBucketName=self.bucket)
         except ClientError as exc:
@@ -121,6 +163,7 @@ class S3VectorsStore:
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConflictException":
                 raise
+        self._ready = True
 
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         self.ensure_ready()
@@ -130,7 +173,7 @@ class S3VectorsStore:
                 "data": {"float32": [float(x) for x in vector]},
                 "metadata": {**chunk.metadata, "text": chunk.text},
             }
-            for chunk, vector in zip(chunks, embeddings, strict=False)
+            for chunk, vector in zip(chunks, embeddings, strict=True)
         ]
         # S3 Vectors accepts up to 500 vectors per PutVectors call.
         for i in range(0, len(vectors), 500):

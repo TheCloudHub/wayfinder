@@ -1,6 +1,8 @@
 """FastAPI application: REST API + static chat UI."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -10,6 +12,8 @@ from .config import ROOT_DIR, settings
 from .ingest import ingest_directory, ingest_urls
 from .models import ChatRequest, ChatResponse, IngestResponse, IngestUrlsRequest
 from .rag import answer
+
+logger = logging.getLogger("wayfinder")
 
 app = FastAPI(title="Developer Onboarding RAG", version="1.0.0")
 
@@ -36,7 +40,12 @@ def chat_endpoint(req: ChatRequest) -> ChatResponse:
     try:
         result = answer(req.question, top_k=req.top_k)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"Generation failed: {exc}") from exc
+        # Log the full error server-side; never echo raw exception text (ARNs,
+        # account ids, model ids, stack details) back to the client.
+        logger.exception("chat generation failed")
+        raise HTTPException(
+            status_code=502, detail="The assistant could not generate an answer. Please try again."
+        ) from exc
     return ChatResponse(**result)
 
 

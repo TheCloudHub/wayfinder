@@ -1,7 +1,10 @@
 """Ingestion pipeline: read local docs or fetch web docs, chunk, embed, upsert."""
 from __future__ import annotations
 
+import ipaddress
+import socket
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -65,11 +68,73 @@ def ingest_directory(directory: str | Path | None = None) -> dict:
     return {"files": files, "chunks": stored}
 
 
+MAX_REDIRECTS = 5
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB of HTML is plenty for a docs page
+
+
+class UnsafeURLError(ValueError):
+    """Raised when a URL targets a non-public address or a disallowed scheme."""
+
+
+def _validate_public_url(url: str) -> None:
+    """SSRF guard (OWASP): allow only http(s) URLs whose host resolves solely to
+    public (globally routable) addresses. Blocks loopback, RFC1918, link-local
+    (incl. the 169.254.169.254 metadata endpoint), CGNAT, multicast, etc.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise UnsafeURLError(f"scheme not allowed: {parts.scheme or '(none)'}")
+    if not parts.hostname:
+        raise UnsafeURLError("URL has no host")
+    if parts.username or parts.password:
+        raise UnsafeURLError("credentials in URL are not allowed")
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:  # fail closed on DNS errors
+        raise UnsafeURLError(f"cannot resolve host {parts.hostname!r}") from exc
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        if not ip.is_global:
+            raise UnsafeURLError(f"host {parts.hostname!r} resolves to non-public address {ip}")
+
+
 def fetch_url_text(url: str) -> str:
-    """Fetch a web page and return readable text content."""
-    resp = httpx.get(url, follow_redirects=True, timeout=30.0, headers={"User-Agent": "rag-onboarding/1.0"})
-    resp.raise_for_status()
-    soup = BeautifulSoup(resp.text, "html.parser")
+    """Fetch a web page and return readable text content.
+
+    Redirects are followed manually so every hop is re-validated against the
+    SSRF guard, and the body is size-capped.
+    """
+    with httpx.Client(
+        follow_redirects=False,
+        timeout=30.0,
+        headers={"User-Agent": "rag-onboarding/1.0"},
+    ) as client:
+        current = url
+        for _ in range(MAX_REDIRECTS + 1):
+            _validate_public_url(current)
+            with client.stream("GET", current) as resp:
+                if resp.is_redirect:
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise httpx.HTTPError(f"redirect without Location from {current}")
+                    current = urljoin(current, location)
+                    continue
+                resp.raise_for_status()
+                body = bytearray()
+                for chunk in resp.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_RESPONSE_BYTES:
+                        raise httpx.HTTPError(f"response larger than {MAX_RESPONSE_BYTES} bytes")
+                encoding = resp.encoding or "utf-8"
+                html = body.decode(encoding, errors="replace")
+                break
+        else:
+            raise httpx.HTTPError(f"too many redirects (> {MAX_REDIRECTS})")
+
+    soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
         tag.decompose()
     main = soup.find("main") or soup.find("article") or soup.body or soup

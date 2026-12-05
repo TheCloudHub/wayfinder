@@ -10,6 +10,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Application code and static UI (served via FileResponse).
 COPY backend/ ${LAMBDA_TASK_ROOT}/backend/
 COPY frontend/ ${LAMBDA_TASK_ROOT}/frontend/
+# Seed knowledge base, so POST /api/ingest/local can populate S3 Vectors.
+COPY data/knowledge_base/ ${LAMBDA_TASK_ROOT}/data/knowledge_base/
 
 # Lambda calls this ASGI handler (Mangum-wrapped FastAPI app).
 CMD [ "backend.app.lambda_handler.handler" ]
