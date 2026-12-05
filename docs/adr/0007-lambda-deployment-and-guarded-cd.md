@@ -33,8 +33,15 @@ production through a bad plan.
   **admin applies manually**. The pipeline therefore can't change its own
   permissions.
 - `deploy/lambda` is applied in two phases: infrastructure first, then a new
-  image build and the function update. Terraform state is in S3 with native
-  lockfiles.
+  image build and the function update.
+- **Terraform state** for both stacks is in one versioned, encrypted S3 bucket
+  with native lockfiles (no DynamoDB). `deploy/lambda` uses
+  `wayfinder/lambda.tfstate`. `deploy/bootstrap` uses
+  `bootstrap/terraform.tfstate` (moved from local state on 2026-12-05). The
+  deploy role can read and write **only** the Lambda key and its lockfile.
+  The bootstrap key is admin-only, and the role can't add a bucket policy to
+  change that. So the pipeline can't tamper with the state of its own
+  permissions either.
 - **Guardrails** (added 2026-12 after a near miss):
   - Phase 1 passes the image that is already deployed. An empty image used to
     plan the destruction of the function, its alias and its URL.
@@ -62,8 +69,6 @@ production through a bad plan.
   touched.
 - The deploy role still holds `lambda:DeleteFunction`, which a routine deploy
   never needs. Consider removing it in bootstrap.
-- Bootstrap state is local to whoever applies it. Keep it safe, or move it to
-  the state bucket.
 
 ## Alternatives considered
 
