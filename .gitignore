@@ -20,3 +20,6 @@ override.tf.json
 
 # Local MCP data-source config (may reference secrets)
 mcp_servers.json
+
+# Local Terraform backend config (account-specific bucket names)
+backend.hcl
