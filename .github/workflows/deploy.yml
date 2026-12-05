@@ -98,15 +98,27 @@ jobs:
       # Phase 1 must keep the running Lambda: with image_uri="" its count is 0
       # and Terraform would DESTROY the function, alias and Function URL. Pass
       # the image that is deployed now; empty only on the very first deploy.
-      - name: Resolve currently deployed image
+      #
+      # It also masks the Function URL before any Terraform output can print it
+      # (plan diffs, outputs): the repo is public, so its logs are too.
+      - name: Resolve deployed image and mask Function URL
         env:
           FUNCTION: ${{ vars.APP_NAME }}
         run: |
           set -euo pipefail
           if out=$(aws lambda get-function --function-name "$FUNCTION" \
                      --query Code.ImageUri --output text 2>&1); then
-            echo "Keeping deployed image during phase 1: $out"
+            echo "Keeping the deployed image during phase 1."
             echo "CURRENT_IMAGE_URI=$out" >> "$GITHUB_ENV"
+            url=$(aws lambda get-function-url-config --function-name "$FUNCTION" \
+                    --qualifier live --query FunctionUrl --output text 2>/dev/null || true)
+            if [ -n "$url" ] && [ "$url" != "None" ]; then
+              host=${url#https://}; host=${host%%/*}
+              # Mask the URL, its host and its url-id (the plan prints url_id).
+              echo "::add-mask::$url"
+              echo "::add-mask::$host"
+              echo "::add-mask::${host%%.*}"
+            fi
           elif grep -q ResourceNotFoundException <<<"$out"; then
             echo "No function yet (first deploy): phase 1 creates infra only."
             echo "CURRENT_IMAGE_URI=" >> "$GITHUB_ENV"
@@ -142,8 +154,14 @@ jobs:
           REPO: ${{ vars.ECR_REPOSITORY }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
+          set -euo pipefail
           IMAGE="$REGISTRY/$REPO:$TAG"
-          docker build -f Dockerfile -t "$IMAGE" "$GITHUB_WORKSPACE"
+          # Lambda accepts only a single-platform Docker v2 / OCI image
+          # manifest. BuildKit's default provenance/SBOM attestations turn the
+          # push into a multi-manifest index, which Lambda rejects ("image
+          # manifest ... media type ... is not supported").
+          docker build --platform linux/amd64 --provenance=false --sbom=false \
+            -f Dockerfile -t "$IMAGE" "$GITHUB_WORKSPACE"
           docker push "$IMAGE"
           echo "IMAGE_URI=$IMAGE" >> "$GITHUB_ENV"
 
@@ -165,6 +183,17 @@ jobs:
           fi
           terraform apply -input=false lambda.tfplan
 
-      - name: Output Function URL
+      # Never print the Function URL (public repo => public logs). On a first
+      # deploy it did not exist when the masks above were registered, so mask
+      # it now in case anything later in the job echoes it.
+      - name: Confirm Function URL (masked)
         working-directory: deploy/lambda
-        run: terraform output -raw function_url || true
+        run: |
+          set -euo pipefail
+          url=$(terraform output -raw function_url 2>/dev/null || true)
+          if [ -n "$url" ]; then
+            echo "::add-mask::$url"
+            echo "Function URL is live (masked). Read it with: terraform output -raw function_url"
+          else
+            echo "::warning::No Function URL in Terraform outputs."
+          fi
