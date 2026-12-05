@@ -95,13 +95,45 @@ jobs:
             -backend-config="region=${{ vars.AWS_REGION }}" \
             -backend-config="use_lockfile=true"
 
-      # Phase 1: create ECR (+ IAM, log group). Lambda is skipped while image_uri="".
+      # Phase 1 must keep the running Lambda: with image_uri="" its count is 0
+      # and Terraform would DESTROY the function, alias and Function URL. Pass
+      # the image that is deployed now; empty only on the very first deploy.
+      - name: Resolve currently deployed image
+        env:
+          FUNCTION: ${{ vars.APP_NAME }}
+        run: |
+          set -euo pipefail
+          if out=$(aws lambda get-function --function-name "$FUNCTION" \
+                     --query Code.ImageUri --output text 2>&1); then
+            echo "Keeping deployed image during phase 1: $out"
+            echo "CURRENT_IMAGE_URI=$out" >> "$GITHUB_ENV"
+          elif grep -q ResourceNotFoundException <<<"$out"; then
+            echo "No function yet (first deploy): phase 1 creates infra only."
+            echo "CURRENT_IMAGE_URI=" >> "$GITHUB_ENV"
+          else
+            # Fail closed: guessing "" here is what would tear down production.
+            echo "::error::Could not read the deployed function: $out"
+            exit 1
+          fi
+
+      # Phase 1: create/update ECR, IAM, log group; the Lambda keeps its image.
       - name: Terraform apply (infra)
         working-directory: deploy/lambda
+        env:
+          TF_VAR_image_uri: ${{ env.CURRENT_IMAGE_URI }}
+          TF_VAR_name: ${{ vars.APP_NAME }}
+          TF_VAR_s3_vector_bucket: ${{ vars.S3_VECTOR_BUCKET }}
         run: |
-          terraform apply -auto-approve \
-            -var "name=${{ vars.APP_NAME }}" \
-            -var "s3_vector_bucket=${{ vars.S3_VECTOR_BUCKET }}"
+          set -euo pipefail
+          terraform plan -input=false -out=infra.tfplan
+          # Guardrail: a deploy never deletes or replaces anything.
+          deletes=$(terraform show -json infra.tfplan |
+            jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | .address')
+          if [ -n "$deletes" ]; then
+            echo "::error::Refusing to apply: plan deletes or replaces:"; echo "$deletes"
+            exit 1
+          fi
+          terraform apply -input=false infra.tfplan
 
       - name: Build and push image
         working-directory: deploy/lambda
@@ -120,10 +152,18 @@ jobs:
         working-directory: deploy/lambda
         env:
           TF_VAR_image_uri: ${{ env.IMAGE_URI }}
+          TF_VAR_name: ${{ vars.APP_NAME }}
+          TF_VAR_s3_vector_bucket: ${{ vars.S3_VECTOR_BUCKET }}
         run: |
-          terraform apply -auto-approve \
-            -var "name=${{ vars.APP_NAME }}" \
-            -var "s3_vector_bucket=${{ vars.S3_VECTOR_BUCKET }}"
+          set -euo pipefail
+          terraform plan -input=false -out=lambda.tfplan
+          deletes=$(terraform show -json lambda.tfplan |
+            jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | .address')
+          if [ -n "$deletes" ]; then
+            echo "::error::Refusing to apply: plan deletes or replaces:"; echo "$deletes"
+            exit 1
+          fi
+          terraform apply -input=false lambda.tfplan
 
       - name: Output Function URL
         working-directory: deploy/lambda
