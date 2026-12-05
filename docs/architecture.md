@@ -19,6 +19,12 @@ guides and AWS FinOps guardrails.
 
 ## 2. High-level architecture
 
+![Wayfinder architecture on AWS](architecture.png)
+
+Deployed view (AWS reference-architecture style; source:
+[`architecture.html`](architecture.html)). The diagram below shows the
+application's internal components.
+
 ```mermaid
 flowchart LR
     Docs["Knowledge base (md, txt, URLs)"]
