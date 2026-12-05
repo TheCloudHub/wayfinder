@@ -1,7 +1,11 @@
 aws_region  = "us-east-1"
+aws_account_id = "157539276388"
 name        = "wayfinder"
 github_org  = "TheCloudHub"
 github_repo = "wayfinder"
 
 # Must be globally unique. Example:
 state_bucket_name = "wayfinder-tfstate-157539276388"
+
+# Optional: email for state-tamper alerts (you must confirm the subscription).
+# alert_email = "you@example.com"

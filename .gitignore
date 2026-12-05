@@ -14,7 +14,7 @@ data/vector_store.json
 crash.log
 *.tfvars
 !*.tfvars.example
-.terraform.lock.hcl
+# .terraform.lock.hcl is committed: it pins exact provider versions/checksums.
 override.tf
 override.tf.json
 

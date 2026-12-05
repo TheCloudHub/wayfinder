@@ -122,12 +122,19 @@ These rules are enforced in code, CI or review. Please don't work around them:
   that deletes or replaces a resource. If a change genuinely needs to replace
   something, call that out in the pull request so it can be applied
   deliberately.
-- `deploy/bootstrap` (OIDC provider and deploy role) is applied **manually, by
-  an admin**, because the pipeline must not grant itself permissions. If your
-  change needs new deploy-role permissions, say so in the pull request.
-- Run `terraform fmt` and `terraform validate`. For non-trivial changes,
-  include the relevant part of `terraform plan` output with account IDs and
-  URLs redacted.
+- `deploy/bootstrap` (OIDC provider, deploy and plan roles, state bucket and
+  its audit trail) is applied **manually, by an admin**, because the pipeline
+  must not grant itself permissions. If your change needs new deploy-role or
+  plan-role permissions, say so in the pull request. Delete actions are
+  deliberately absent from the deploy role.
+- Run `terraform fmt`, `terraform validate`, `terraform test`, TFLint and
+  Checkov (the pre-commit hooks do all of these). A Checkov skip needs an
+  inline `#checkov:skip=ID:reason`. For non-trivial changes, include the
+  relevant part of `terraform plan` output with account IDs and URLs redacted.
+- Provider upgrades: `terraform init -upgrade`, then
+  `terraform providers lock -platform=linux_amd64 -platform=linux_arm64
+  -platform=darwin_arm64 -platform=darwin_amd64`, and commit the
+  `.terraform.lock.hcl` change. CI uses `-lockfile=readonly`.
 
 ## Releases
 

@@ -67,6 +67,13 @@ jobs:
 
   terraform:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [lambda, bootstrap]
+    defaults:
+      run:
+        working-directory: deploy/${{ matrix.stack }}
     steps:
       - name: Harden runner (egress audit)
         uses: step-security/harden-runner@v2
@@ -80,15 +87,57 @@ jobs:
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.3"
 
       - name: Format check
-        run: terraform fmt -check -recursive deploy/
+        run: terraform fmt -check -recursive
 
-      - name: Validate
-        working-directory: deploy/lambda
+      # -lockfile=readonly: fail if providers drift from the committed lock.
+      - name: Init (no backend) and validate
         run: |
-          terraform init -backend=false
+          terraform init -backend=false -input=false -lockfile=readonly
           terraform validate
+
+      # Unit tests with a mocked AWS provider: no credentials, no AWS calls.
+      - name: Terraform test
+        run: terraform test
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
+
+      - name: TFLint (recommended + AWS ruleset)
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # plugin download rate limit only
+        run: |
+          tflint --init --config="$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --config="$GITHUB_WORKSPACE/.tflint.hcl" --format=compact
+
+  checkov:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden runner (egress audit)
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Every skip in deploy/ carries an inline justification.
+      - name: IaC scan (Checkov)
+        run: |
+          pip install 'checkov>=3.2,<4'
+          checkov -d deploy --framework terraform --quiet --compact
 
   secrets:
     runs-on: ubuntu-latest

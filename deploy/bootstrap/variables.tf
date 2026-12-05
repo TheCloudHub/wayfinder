@@ -4,6 +4,16 @@ variable "aws_region" {
   default     = "us-east-1"
 }
 
+variable "aws_account_id" {
+  type        = string
+  description = "The only AWS account this stack may touch (provider allowed_account_ids)."
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id must be a 12-digit AWS account id."
+  }
+}
+
 variable "name" {
   type        = string
   description = "Base name for resources."
@@ -44,6 +54,30 @@ variable "lambda_state_key" {
     condition     = !startswith(var.lambda_state_key, "bootstrap/")
     error_message = "lambda_state_key must not be under bootstrap/, which holds the admin-only bootstrap state."
   }
+}
+
+variable "deploy_environment" {
+  type        = string
+  description = "GitHub environment whose jobs may assume the deploy (apply) role. Give it required reviewers."
+  default     = "production"
+}
+
+variable "plan_role_ref" {
+  type        = string
+  description = "Git ref whose workflow runs may assume the read-only plan role (drift detection)."
+  default     = "refs/heads/main"
+}
+
+variable "alert_email" {
+  type        = string
+  description = "Optional email subscribed to state-tamper alerts (confirm the subscription email). Empty = topic only."
+  default     = ""
+}
+
+variable "audit_log_retention_days" {
+  type        = number
+  description = "Days to keep CloudTrail data-event logs for the state bucket."
+  default     = 365
 }
 
 variable "enable_lambda_vpc" {
