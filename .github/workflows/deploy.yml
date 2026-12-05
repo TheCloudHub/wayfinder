@@ -21,11 +21,14 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Requires an environment reviewer to approve before AWS is touched.
+    # Requires an environment reviewer to approve before AWS is touched. The
+    # deploy role trusts only this environment's OIDC subject.
     environment: production
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+      # Provider allowed_account_ids: Terraform refuses any other account.
+      TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
       # MCP data sources (optional). Passed via env, never interpolated into a
       # shell script. The JSON may only hold ${ssm:...}/${ENV} secret references;
       # Terraform rejects inline tokens at plan time.
@@ -49,6 +52,9 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           # Short-lived credentials only.
           role-duration-seconds: 900
+          # Shows up in CloudTrail (and the state-tamper rule's allow-list
+          # is by role, so any session name works).
+          role-session-name: deploy-${{ github.run_id }}
 
       - name: Login to Amazon ECR
         id: ecr
@@ -56,43 +62,31 @@ jobs:
 
       - name: Resolve image tag
         id: tag
-        run: echo "tag=${{ inputs.image_tag || github.sha }}" >> "$GITHUB_OUTPUT"
+        # Via env, never interpolated into the script (injection-safe).
+        env:
+          TAG: ${{ inputs.image_tag || github.sha }}
+        run: |
+          [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || { echo "::error::Invalid image tag"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.3"
 
-      # Idempotently provision the Terraform remote state backend so CD is
-      # self-contained. Safe to re-run: creates only what is missing.
-      - name: Ensure remote state backend
-        env:
-          BUCKET: ${{ vars.TF_STATE_BUCKET }}
-        run: |
-          set -euo pipefail
-          if ! aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
-            if [ "$AWS_REGION" = "us-east-1" ]; then
-              aws s3api create-bucket --bucket "$BUCKET"
-            else
-              aws s3api create-bucket --bucket "$BUCKET" \
-                --create-bucket-configuration "LocationConstraint=$AWS_REGION"
-            fi
-            aws s3api wait bucket-exists --bucket "$BUCKET"
-          fi
-          aws s3api put-bucket-versioning --bucket "$BUCKET" \
-            --versioning-configuration Status=Enabled
-          aws s3api put-bucket-encryption --bucket "$BUCKET" \
-            --server-side-encryption-configuration \
-            '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
-          aws s3api put-public-access-block --bucket "$BUCKET" \
-            --public-access-block-configuration \
-            'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true'
-
+      # The state bucket (versioning, encryption, TLS-only policy) is owned by
+      # deploy/bootstrap and applied by an admin; the pipeline only uses it.
+      # -lockfile=readonly: providers must match the committed lock file.
       - name: Terraform init (remote state)
         working-directory: deploy/lambda
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
         run: |
-          terraform init \
-            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+          terraform init -input=false -lockfile=readonly \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
             -backend-config="key=wayfinder/lambda.tfstate" \
-            -backend-config="region=${{ vars.AWS_REGION }}" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="encrypt=true" \
             -backend-config="use_lockfile=true"
 
       # Phase 1 must keep the running Lambda: with image_uri="" its count is 0
@@ -137,7 +131,7 @@ jobs:
           TF_VAR_s3_vector_bucket: ${{ vars.S3_VECTOR_BUCKET }}
         run: |
           set -euo pipefail
-          terraform plan -input=false -out=infra.tfplan
+          terraform plan -input=false -lock-timeout=5m -out=infra.tfplan
           # Guardrail: a deploy never deletes or replaces anything.
           deletes=$(terraform show -json infra.tfplan |
             jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | .address')
@@ -145,7 +139,7 @@ jobs:
             echo "::error::Refusing to apply: plan deletes or replaces:"; echo "$deletes"
             exit 1
           fi
-          terraform apply -input=false infra.tfplan
+          terraform apply -input=false -lock-timeout=5m infra.tfplan
 
       - name: Build and push image
         working-directory: deploy/lambda
@@ -156,6 +150,14 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE="$REGISTRY/$REPO:$TAG"
+          echo "IMAGE_URI=$IMAGE" >> "$GITHUB_ENV"
+          # Tags are immutable: an existing tag (re-run, or a deliberate
+          # redeploy/rollback of an older SHA) is reused, never rebuilt.
+          if aws ecr describe-images --repository-name "$REPO" \
+               --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "Image $TAG already in ECR; deploying it as is."
+            exit 0
+          fi
           # Lambda accepts only a single-platform Docker v2 / OCI image
           # manifest. BuildKit's default provenance/SBOM attestations turn the
           # push into a multi-manifest index, which Lambda rejects ("image
@@ -163,7 +165,6 @@ jobs:
           docker build --platform linux/amd64 --provenance=false --sbom=false \
             -f Dockerfile -t "$IMAGE" "$GITHUB_WORKSPACE"
           docker push "$IMAGE"
-          echo "IMAGE_URI=$IMAGE" >> "$GITHUB_ENV"
 
       # Phase 2: deploy the Lambda now that the image exists.
       - name: Terraform apply (lambda)
@@ -174,14 +175,14 @@ jobs:
           TF_VAR_s3_vector_bucket: ${{ vars.S3_VECTOR_BUCKET }}
         run: |
           set -euo pipefail
-          terraform plan -input=false -out=lambda.tfplan
+          terraform plan -input=false -lock-timeout=5m -out=lambda.tfplan
           deletes=$(terraform show -json lambda.tfplan |
             jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | .address')
           if [ -n "$deletes" ]; then
             echo "::error::Refusing to apply: plan deletes or replaces:"; echo "$deletes"
             exit 1
           fi
-          terraform apply -input=false lambda.tfplan
+          terraform apply -input=false -lock-timeout=5m lambda.tfplan
 
       # Never print the Function URL (public repo => public logs). On a first
       # deploy it did not exist when the masks above were registered, so mask

@@ -22,15 +22,16 @@ locals {
 
 # ── Container registry ───────────────────────────────────────────────────────
 resource "aws_ecr_repository" "this" {
-  name                 = var.name
-  image_tag_mutability = "MUTABLE"
+  #checkov:skip=CKV_AWS_136:AES256 (ECR default) by decision: no customer-managed KMS key.
+  name = var.name
+  # A tag (the git SHA) always means the same image; redeploys reuse it.
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = true
 
   image_scanning_configuration {
     scan_on_push = true
   }
 
-  tags = var.tags
 }
 
 # Allow the Lambda service to pull images from this repo (required for
@@ -67,7 +68,6 @@ data "aws_iam_policy_document" "assume" {
 resource "aws_iam_role" "lambda" {
   name               = "${var.name}-lambda"
   assume_role_policy = data.aws_iam_policy_document.assume.json
-  tags               = var.tags
 }
 
 resource "aws_iam_role_policy_attachment" "basic" {
@@ -158,7 +158,6 @@ resource "aws_security_group" "lambda" {
   name        = "${var.name}-lambda"
   description = "Wayfinder Lambda: no ingress; egress limited to HTTP(S)."
   vpc_id      = var.vpc_id
-  tags        = var.tags
 }
 
 resource "aws_vpc_security_group_egress_rule" "https" {
@@ -189,13 +188,19 @@ resource "aws_iam_role_policy_attachment" "vpc" {
 
 # ── Logs ─────────────────────────────────────────────────────────────────────
 resource "aws_cloudwatch_log_group" "this" {
+  #checkov:skip=CKV_AWS_158:Service-encrypted by default; no customer-managed KMS key by decision.
+  #checkov:skip=CKV_AWS_338:Request logs are operational, not audit records; retention is var.log_retention_days (14 by default) to keep cost low.
   name              = "/aws/lambda/${var.name}"
   retention_in_days = var.log_retention_days
-  tags              = var.tags
 }
 
 # ── Lambda (container image) ─────────────────────────────────────────────────
 resource "aws_lambda_function" "this" {
+  #checkov:skip=CKV_AWS_50:X-Ray tracing not needed for a low-traffic internal tool; enable it if latency debugging requires it.
+  #checkov:skip=CKV_AWS_116:Invoked synchronously via the Function URL; a DLQ only applies to async invocations.
+  #checkov:skip=CKV_AWS_173:Env vars hold config and SSM references only (validated in variables.tf); service-encrypted at rest.
+  #checkov:skip=CKV_AWS_272:Code signing is not supported for container-image functions; images come from this account's ECR, pushed only by the reviewed deploy job.
+  #checkov:skip=CKV_AWS_115:Reserved concurrency would take capacity from the account's small unreserved pool; the Function URL requires SigV4, so it cannot be flooded anonymously.
   count = var.image_uri == "" ? 0 : 1
 
   function_name = var.name
@@ -229,7 +234,6 @@ resource "aws_lambda_function" "this" {
     aws_ecr_repository_policy.lambda_pull,
     aws_iam_role_policy_attachment.vpc,
   ]
-  tags = var.tags
 }
 
 resource "aws_lambda_alias" "live" {

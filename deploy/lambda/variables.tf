@@ -4,6 +4,22 @@ variable "aws_region" {
   default     = "us-east-1"
 }
 
+variable "aws_account_id" {
+  type        = string
+  description = "The only AWS account this stack may touch (provider allowed_account_ids)."
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id must be a 12-digit AWS account id."
+  }
+}
+
+variable "repository" {
+  type        = string
+  description = "Source repository, recorded in the default tags."
+  default     = "TheCloudHub/wayfinder"
+}
+
 variable "name" {
   type        = string
   description = "Base name for the Wayfinder resources."

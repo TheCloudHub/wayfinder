@@ -1,5 +1,5 @@
 # Shift-left: run the same gates as CI before code leaves your machine.
-#   pip install pre-commit ruff bandit && brew install gitleaks terraform
+#   pip install pre-commit ruff bandit checkov && brew install gitleaks terraform tflint
 #   pre-commit install
 # Hooks are local (the tools you already have), so versions match CI's pins.
 repos:
@@ -36,6 +36,27 @@ repos:
         language: system
         pass_filenames: false
         files: \.tf$
+
+      - id: tflint
+        name: tflint (recommended + AWS ruleset, as CI)
+        entry: bash -c 'tflint --init --config="$PWD/.tflint.hcl" >/dev/null && for d in deploy/lambda deploy/bootstrap; do tflint --chdir="$d" --config="$PWD/.tflint.hcl" || exit 1; done'
+        language: system
+        pass_filenames: false
+        files: \.tf$
+
+      - id: checkov
+        name: checkov (IaC misconfigurations, as CI)
+        entry: checkov -d deploy --framework terraform --quiet --compact
+        language: system
+        pass_filenames: false
+        files: \.tf$
+
+      - id: terraform-test
+        name: terraform test (mocked provider, no AWS)
+        entry: bash -c 'for d in deploy/lambda deploy/bootstrap; do (cd "$d" && terraform init -backend=false -input=false >/dev/null && terraform test) || exit 1; done'
+        language: system
+        pass_filenames: false
+        files: \.(tf|tftest\.hcl)$
 
       - id: pytest
         name: unit tests (Bedrock faked, no AWS)

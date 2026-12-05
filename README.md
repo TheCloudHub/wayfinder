@@ -217,18 +217,46 @@ re-ingest.
 Function URL. The **Deploy** workflow applies it, assuming the deploy role
 through GitHub OIDC.
 
-**One-time bootstrap (admin only).** `deploy/bootstrap` creates the GitHub
-OIDC provider and the deploy role. Its state lives in the state bucket under
-`bootstrap/`, a key the deploy role cannot read or write, so the pipeline
-can't alter its own permissions:
+**One-time bootstrap (admin only).** `deploy/bootstrap` owns everything the
+pipeline must not change itself:
+
+- the GitHub OIDC provider;
+- the **deploy (apply) role**, which only jobs in the `production`
+  environment can assume, and which holds no `Delete*`, `Detach*` or
+  `Revoke*` actions;
+- the read-only **plan role**, which only `main` can assume (weekly drift
+  check);
+- the **state bucket** (versioned, SSE-S3, TLS-only policy, public access
+  blocked, old versions expired after 90 days);
+- a CloudTrail **data-events trail** on the state objects and an alert when
+  anyone other than the pipeline roles writes or deletes the Lambda state or
+  its lock.
+
+Its own state lives in the state bucket under `bootstrap/`, a key neither
+pipeline role can read or write:
 
 ```bash
+# Fresh account only: the bucket must exist before Terraform can store state
+# in it; bootstrap then imports and hardens it.
+aws s3api create-bucket --bucket wayfinder-tfstate-<account-id>
+
 cd deploy/bootstrap
 cp backend.hcl.example backend.hcl          # set your account ID
 cp terraform.tfvars.example terraform.tfvars
 terraform init -backend-config=backend.hcl
 terraform plan && terraform apply           # with admin credentials
 ```
+
+Then set these repository variables from the outputs and settings:
+`AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN`, `AWS_PLAN_ROLE_ARN`,
+`TF_STATE_BUCKET`. Give the `production` environment a required reviewer.
+To get tamper alerts by email, set `alert_email` and confirm the subscription.
+
+**Checks.** CI runs `terraform fmt`, `validate`, `terraform test` (mocked
+provider), TFLint and Checkov on both stacks, and requires providers to match
+the committed `.terraform.lock.hcl`. The **Drift check** workflow plans
+`deploy/lambda` weekly with the plan role and fails if AWS differs from
+`main`.
 
 Security-relevant settings:
 

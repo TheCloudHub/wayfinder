@@ -7,18 +7,20 @@ locals {
   state_bucket_a = "arn:aws:s3:::${var.state_bucket_name}"
 }
 
-# Bootstrap provisions identity only (OIDC provider + deploy role). The Deploy
-# workflow creates the S3 state bucket on first run; the role below is granted
-# permission to create and use it. State locking uses native S3 lockfiles.
+# Bootstrap is applied by an ADMIN and owns everything the pipeline must not
+# change itself: the OIDC provider, the apply (deploy) and plan roles, the
+# state bucket and its KMS key (state.tf), and state auditing (audit.tf).
 
-# ── GitHub OIDC provider + deploy role ───────────────────────────────────────
+# ── GitHub OIDC provider ─────────────────────────────────────────────────────
 resource "aws_iam_openid_connect_provider" "github" {
   url             = "https://token.actions.githubusercontent.com"
   client_id_list  = ["sts.amazonaws.com"]
   thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1"]
-  tags            = var.tags
 }
 
+# ── Apply role (deploy) ──────────────────────────────────────────────────────
+# Only jobs running in the GitHub environment (which requires a reviewer's
+# approval) can assume it: a branch push or pull request cannot.
 data "aws_iam_policy_document" "assume" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -35,12 +37,10 @@ data "aws_iam_policy_document" "assume" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Scoped to this repo (any ref/environment). Wildcard tolerates custom
-    # OIDC subject templates while staying repo-bound.
     condition {
-      test     = "StringLike"
+      test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["${var.oidc_sub_prefix}:*"]
+      values   = ["${var.oidc_sub_prefix}:environment:${var.deploy_environment}"]
     }
   }
 }
@@ -48,34 +48,29 @@ data "aws_iam_policy_document" "assume" {
 resource "aws_iam_role" "deploy" {
   name               = "${var.name}-deploy"
   assume_role_policy = data.aws_iam_policy_document.assume.json
-  tags               = var.tags
 }
 
 data "aws_iam_policy_document" "deploy" {
+  # The bucket itself is managed here (state.tf); the pipeline only lists it.
   statement {
-    sid = "TerraformStateBucket"
-    actions = [
-      "s3:CreateBucket",
-      "s3:ListBucket",
-      "s3:GetBucketVersioning",
-      "s3:PutBucketVersioning",
-      "s3:GetEncryptionConfiguration",
-      "s3:PutEncryptionConfiguration",
-      "s3:GetBucketPublicAccessBlock",
-      "s3:PutBucketPublicAccessBlock",
-    ]
+    sid       = "TerraformStateBucket"
+    actions   = ["s3:ListBucket"]
     resources = [local.state_bucket_a]
   }
 
   # Only the Lambda stack's state and its native lockfile. Other keys in the
-  # bucket (notably bootstrap/, this stack's own state) stay admin-only.
+  # bucket (notably bootstrap/, this stack's own state) stay admin-only. The
+  # state object is versioned and never deleted by Terraform.
   statement {
-    sid     = "TerraformStateObjects"
-    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = [
-      "${local.state_bucket_a}/${var.lambda_state_key}",
-      "${local.state_bucket_a}/${var.lambda_state_key}.tflock",
-    ]
+    sid       = "TerraformStateObject"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${local.state_bucket_a}/${var.lambda_state_key}"]
+  }
+
+  statement {
+    sid       = "TerraformStateLock"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${local.state_bucket_a}/${var.lambda_state_key}.tflock"]
   }
 
   statement {
@@ -100,9 +95,11 @@ data "aws_iam_policy_document" "deploy" {
     actions = [
       "ecr:CreateRepository",
       "ecr:DescribeRepositories",
+      "ecr:DescribeImages",
       "ecr:ListTagsForResource",
       "ecr:TagResource",
       "ecr:PutImageScanningConfiguration",
+      "ecr:PutImageTagMutability",
       "ecr:BatchCheckLayerAvailability",
       "ecr:GetDownloadUrlForLayer",
       "ecr:BatchGetImage",
@@ -112,11 +109,13 @@ data "aws_iam_policy_document" "deploy" {
       "ecr:PutImage",
       "ecr:SetRepositoryPolicy",
       "ecr:GetRepositoryPolicy",
-      "ecr:DeleteRepositoryPolicy",
     ]
     resources = ["arn:aws:ecr:${var.aws_region}:${local.account_id}:repository/${var.name}"]
   }
 
+  # No Delete*/Detach*/Revoke* actions anywhere in this policy: the workflow
+  # already refuses plans that delete, and IAM now enforces it too. Teardown
+  # and replacements are admin-only.
   statement {
     sid = "Lambda"
     actions = [
@@ -125,7 +124,6 @@ data "aws_iam_policy_document" "deploy" {
       "lambda:UpdateFunctionConfiguration",
       "lambda:GetFunction",
       "lambda:GetFunctionConfiguration",
-      "lambda:DeleteFunction",
       "lambda:PublishVersion",
       "lambda:CreateAlias",
       "lambda:UpdateAlias",
@@ -138,7 +136,6 @@ data "aws_iam_policy_document" "deploy" {
       "lambda:GetFunctionUrlConfig",
       "lambda:PutProvisionedConcurrencyConfig",
       "lambda:GetProvisionedConcurrencyConfig",
-      "lambda:DeleteProvisionedConcurrencyConfig",
     ]
     resources = ["arn:aws:lambda:${var.aws_region}:${local.account_id}:function:${var.name}*"]
   }
@@ -148,12 +145,9 @@ data "aws_iam_policy_document" "deploy" {
     actions = [
       "iam:CreateRole",
       "iam:GetRole",
-      "iam:DeleteRole",
       "iam:PutRolePolicy",
       "iam:GetRolePolicy",
-      "iam:DeleteRolePolicy",
       "iam:AttachRolePolicy",
-      "iam:DetachRolePolicy",
       "iam:ListRolePolicies",
       "iam:ListAttachedRolePolicies",
       "iam:TagRole",
@@ -172,7 +166,6 @@ data "aws_iam_policy_document" "deploy" {
     sid = "Logs"
     actions = [
       "logs:CreateLogGroup",
-      "logs:DeleteLogGroup",
       "logs:PutRetentionPolicy",
       "logs:TagResource",
       "logs:ListTagsForResource",
@@ -219,9 +212,7 @@ data "aws_iam_policy_document" "deploy" {
       sid = "Ec2LambdaSecurityGroup"
       actions = [
         "ec2:CreateSecurityGroup",
-        "ec2:DeleteSecurityGroup",
         "ec2:AuthorizeSecurityGroupEgress",
-        "ec2:RevokeSecurityGroupEgress",
         "ec2:CreateTags",
       ]
       resources = [
@@ -237,4 +228,123 @@ resource "aws_iam_role_policy" "deploy" {
   name   = "${var.name}-deploy"
   role   = aws_iam_role.deploy.id
   policy = data.aws_iam_policy_document.deploy.json
+}
+
+# ── Plan role (read-only) ────────────────────────────────────────────────────
+# Used by the scheduled drift check. It can refresh and plan deploy/lambda but
+# cannot change any resource or the state object: it may only take and release
+# the state lock.
+data "aws_iam_policy_document" "plan_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    effect  = "Allow"
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["${var.oidc_sub_prefix}:ref:${var.plan_role_ref}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "plan" {
+  name                 = "${var.name}-plan"
+  assume_role_policy   = data.aws_iam_policy_document.plan_assume.json
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "plan" {
+  statement {
+    sid       = "TerraformStateBucket"
+    actions   = ["s3:ListBucket"]
+    resources = [local.state_bucket_a]
+  }
+
+  statement {
+    sid       = "TerraformStateRead"
+    actions   = ["s3:GetObject"]
+    resources = ["${local.state_bucket_a}/${var.lambda_state_key}"]
+  }
+
+  # A plan still takes the lock, so it needs to write and remove the lockfile.
+  statement {
+    sid       = "TerraformStateLock"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${local.state_bucket_a}/${var.lambda_state_key}.tflock"]
+  }
+
+  # Read-only counterparts of the deploy role's actions (what refresh calls).
+  statement {
+    sid = "ReadLambdaStack"
+    actions = [
+      "ecr:DescribeRepositories",
+      "ecr:ListTagsForResource",
+      "ecr:GetRepositoryPolicy",
+      "lambda:GetFunction",
+      "lambda:GetFunctionConfiguration",
+      "lambda:ListVersionsByFunction",
+      "lambda:GetAlias",
+      "lambda:ListTags",
+      "lambda:GetFunctionUrlConfig",
+      "lambda:GetProvisionedConcurrencyConfig",
+    ]
+    resources = [
+      "arn:aws:ecr:${var.aws_region}:${local.account_id}:repository/${var.name}",
+      "arn:aws:lambda:${var.aws_region}:${local.account_id}:function:${var.name}*",
+    ]
+  }
+
+  statement {
+    sid = "ReadLambdaRole"
+    actions = [
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:ListAttachedRolePolicies",
+    ]
+    resources = ["arn:aws:iam::${local.account_id}:role/${var.name}-lambda"]
+  }
+
+  statement {
+    sid       = "LogsDescribe"
+    actions   = ["logs:DescribeLogGroups"]
+    resources = ["*"] # DescribeLogGroups does not support resource scoping
+  }
+
+  statement {
+    sid       = "LogsTags"
+    actions   = ["logs:ListTagsForResource"]
+    resources = ["arn:aws:logs:${var.aws_region}:${local.account_id}:log-group:/aws/lambda/${var.name}*"]
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_lambda_vpc ? [1] : []
+    content {
+      sid = "Ec2Describe"
+      actions = [
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+      ]
+      resources = ["*"] # Describe* actions do not support resource scoping
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "plan" {
+  name   = "${var.name}-plan"
+  role   = aws_iam_role.plan.id
+  policy = data.aws_iam_policy_document.plan.json
 }

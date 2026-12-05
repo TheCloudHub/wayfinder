@@ -1,7 +1,7 @@
 # ADR 0007 — Serverless deployment on Lambda with a guarded CD pipeline
 
 - **Status:** Accepted
-- **Date:** 2026-09-21 (updated 2026-12-05)
+- **Date:** 2026-09-21 (updated 2026-12-06)
 
 ## Context
 
@@ -63,12 +63,30 @@ production through a bad plan.
   taking production down. A deliberate replacement needs a manual apply.
 - Changing deploy-role permissions takes an admin bootstrap run, which is
   intentional friction.
-- **Known gap:** the GitHub `production` environment currently has no required
-  reviewers, although the Deploy workflow's comments assume one. Add
-  reviewers in the repository settings to enforce approval before AWS is
-  touched.
-- The deploy role still holds `lambda:DeleteFunction`, which a routine deploy
-  never needs. Consider removing it in bootstrap.
+- **Hardening (2026-12-06), following AWS Prescriptive Guidance for
+  Terraform:**
+  - The deploy role trusts only the `production` environment's OIDC subject,
+    and that environment requires a reviewer. It holds no `Delete*`,
+    `Detach*` or `Revoke*` actions, so IAM enforces the no-destroy guard too.
+  - A separate read-only **plan role**, assumable only from `main`, runs a
+    weekly drift check (`plan -detailed-exitcode`).
+  - Bootstrap now owns the state bucket: versioning, a TLS-only bucket policy,
+    Block Public Access, bucket-owner-enforced ownership and a 90-day
+    noncurrent-version lifecycle. The pipeline can no longer create or
+    reconfigure it.
+  - A CloudTrail data-events trail logs state object access; an EventBridge
+    rule alerts (SNS) when anyone but the pipeline roles writes or deletes
+    the Lambda state or its lock.
+  - Both providers set `allowed_account_ids` and `default_tags`; Terraform
+    `>= 1.11`; provider lock files are committed and CI inits with
+    `-lockfile=readonly`. CI adds `terraform test`, TFLint and Checkov.
+  - ECR tags are immutable; a redeploy of an existing tag reuses the image.
+- **Decision: no customer-managed KMS key.** State, audit logs, ECR and logs
+  use AWS-managed encryption (SSE-S3 / service defaults), keeping fixed cost
+  at zero. A CMK (about $1/month) would add key-level access control and KMS
+  audit records; revisit if the state ever holds secrets. The alert topic is
+  therefore unencrypted (EventBridge cannot publish to an `aws/sns`-encrypted
+  topic); alerts carry only event metadata.
 
 ## Alternatives considered
 
