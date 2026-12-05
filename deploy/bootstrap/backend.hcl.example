@@ -1,0 +1,8 @@
+# Remote state for deploy/bootstrap. Copy to backend.hcl (gitignored) and run:
+#   terraform init -backend-config=backend.hcl
+# Apply bootstrap as an ADMIN only. The deploy role has no access to this key.
+bucket       = "wayfinder-tfstate-<account-id>"
+key          = "bootstrap/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

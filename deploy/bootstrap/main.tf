@@ -67,10 +67,15 @@ data "aws_iam_policy_document" "deploy" {
     resources = [local.state_bucket_a]
   }
 
+  # Only the Lambda stack's state and its native lockfile. Other keys in the
+  # bucket (notably bootstrap/, this stack's own state) stay admin-only.
   statement {
-    sid       = "TerraformStateObjects"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${local.state_bucket_a}/*"]
+    sid     = "TerraformStateObjects"
+    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = [
+      "${local.state_bucket_a}/${var.lambda_state_key}",
+      "${local.state_bucket_a}/${var.lambda_state_key}.tflock",
+    ]
   }
 
   statement {

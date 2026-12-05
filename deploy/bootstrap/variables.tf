@@ -35,6 +35,17 @@ variable "state_bucket_name" {
   description = "Globally-unique S3 bucket name for Terraform state."
 }
 
+variable "lambda_state_key" {
+  type        = string
+  description = "State key the Deploy workflow uses for deploy/lambda. The deploy role may access only this key (and its .tflock)."
+  default     = "wayfinder/lambda.tfstate"
+
+  validation {
+    condition     = !startswith(var.lambda_state_key, "bootstrap/")
+    error_message = "lambda_state_key must not be under bootstrap/, which holds the admin-only bootstrap state."
+  }
+}
+
 variable "enable_lambda_vpc" {
   type        = bool
   description = "Grant the deploy role the EC2 permissions needed to run the Lambda in a VPC."

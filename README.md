@@ -214,7 +214,23 @@ re-ingest.
 ## Deploying (Lambda)
 
 `deploy/lambda` (Terraform) runs the API as a container-image Lambda behind a
-Function URL. Security-relevant settings:
+Function URL. The **Deploy** workflow applies it, assuming the deploy role
+through GitHub OIDC.
+
+**One-time bootstrap (admin only).** `deploy/bootstrap` creates the GitHub
+OIDC provider and the deploy role. Its state lives in the state bucket under
+`bootstrap/`, a key the deploy role cannot read or write, so the pipeline
+can't alter its own permissions:
+
+```bash
+cd deploy/bootstrap
+cp backend.hcl.example backend.hcl          # set your account ID
+cp terraform.tfvars.example terraform.tfvars
+terraform init -backend-config=backend.hcl
+terraform plan && terraform apply           # with admin credentials
+```
+
+Security-relevant settings:
 
 - **Auth:** `function_url_auth_type = "AWS_IAM"` (default). Requests must be
   SigV4-signed; see `scripts/call_api.sh`.
