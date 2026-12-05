@@ -268,8 +268,13 @@ python -m pytest -q      # Bedrock and S3 Vectors are faked; no AWS credentials 
 | `tests/test_vectorstore.py` | Stable chunk IDs, idempotent re-ingest, dropping a shrunk document's chunks (local + S3 Vectors with paging and 500-key delete batches), legacy random-ID cleanup, cosine ranking |
 | `tests/test_ssrf.py` | Blocked schemes and addresses, per-hop redirect checks, connect-time IP pinning (a loopback server that passed the pre-check is never reached), env proxies ignored |
 | `tests/test_api.py` | End-to-end API: idempotent ingest, chat, input validation, no internal details in errors, SSRF refusals |
+| `tests/test_mcp_source.py` | MCP ingestion: resource filters, read-only tool enforcement, specific error codes (HTTP status, timeout, SSRF, secrets), API gating, prompt fencing |
 
 **CI:** the `python` job in `.github/workflows/ci.yml` runs
 `python -m pytest -q` on every push to `main` and every pull request, after
 ruff and before the import smoke test. Infrastructure changes are checked by
 the `terraform` job (`fmt -check` + `validate`).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, commit conventions and the security rules. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
