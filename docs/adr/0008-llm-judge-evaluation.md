@@ -54,6 +54,10 @@ assistant answered from loosely related standards instead of declining
 
 - A full run costs about $0.15–0.30 and a few minutes, so it stays in the
   gated Eval workflow rather than running on every push.
+- Only users in the `EVAL_ALLOWED_ACTORS` repo variable (default
+  `["restlessankyyy"]`) may start or re-run Eval. An `authorize` job fails
+  for anyone else before the production approval request, so no Bedrock
+  call is made.
 - The eval role already allows Amazon models, so no IAM change was needed.
 - Judge scores remain uncalibrated until humans label a sample; treat gate
   changes with care until `--calibrate` shows at least 80% agreement within

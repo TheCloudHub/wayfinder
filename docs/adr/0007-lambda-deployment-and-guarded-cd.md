@@ -88,7 +88,8 @@ production through a bad plan.
     boundary. This closes the escalation path "write an admin policy onto
     the Lambda role, then run code with it".
   - The Eval workflow uses its own Bedrock-only role; the deploy role lost
-    its Bedrock permissions.
+    its Bedrock permissions. Only allowlisted users (`EVAL_ALLOWED_ACTORS`)
+    may start it.
   - Account baseline (zero cost): a multi-Region management-events trail and
     an IAM Access Analyzer. GuardDuty is **not** enabled, to stay at zero
     fixed cost (about $1-4/month at this size); enable it if the account

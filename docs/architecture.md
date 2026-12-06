@@ -189,7 +189,7 @@ Evaluation: `EVAL_JUDGE_MODEL_ID` (default `us.amazon.ergo-1.0`),
 | Dataset | 30 questions: 24 answerable with an expected source, 6 not covered by the knowledge base |
 | Judge | Amazon Ergo, separate from the generator; anchored 1–5 rubric; inputs fenced as untrusted; median of 3 samples |
 | Gates | Recall@k ≥ 80%, groundedness ≥ 4.0, relevance ≥ 4.0, abstention ≥ 80%, false abstention ≤ 15%, zero judge errors |
-| Runs | Gated **Eval** workflow with a Bedrock-only role; about $0.15–0.30 per run |
+| Runs | **Eval** workflow: allowlisted users only (`EVAL_ALLOWED_ACTORS`), then reviewer approval, then a Bedrock-only role; about $0.15–0.30 per run |
 | Calibration | `--export-labels` / `--calibrate` compare the judge with human labels |
 
 ## 10. Deployment view
@@ -219,7 +219,7 @@ a read-only plan role.
 | Access | Function URL requires SigV4 (`AWS_IAM`); CORS off by default; no static AWS keys. |
 | Untrusted input | Retrieved text fenced as untrusted; outbound fetches HTTPS-only, public-IP pinned (SSRF), size/count/time capped; read-only MCP tools only; MCP secrets as SSM references. |
 | Least privilege | Scoped execution role capped by a permissions boundary; deploy role cannot delete, cannot exceed or remove the boundary; separate plan and eval roles. |
-| Pipeline | Reviewer-gated deploys; protected `main` (PR + CI); Actions pinned to SHAs; CI runs ruff, pytest, bandit, pip-audit, gitleaks, actionlint, `terraform test`, TFLint, Checkov. |
+| Pipeline | Reviewer-gated deploys; Eval limited to allowlisted users; protected `main` (PR + CI); Actions pinned to SHAs; CI runs ruff, pytest, bandit, pip-audit, gitleaks, actionlint, `terraform test`, TFLint, Checkov. |
 | State & audit | Versioned, private, TLS-only state bucket; CloudTrail data events with a tamper alert; account-wide trail and IAM Access Analyzer. |
 | Exposure | Function URL masked in public CI logs; a previously leaked URL was retired by replacing the function. |
 | Encryption | AWS-managed keys. No customer-managed KMS key or GuardDuty, by decision (zero fixed cost). |
