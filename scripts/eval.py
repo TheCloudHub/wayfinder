@@ -28,7 +28,7 @@ Usage
     python -m scripts.eval --check          # exit non-zero below thresholds
     python -m scripts.eval --top-k 5 --limit 5 --json
 
-Requires Bedrock access; costs tokens (roughly $0.20-0.50 per full run).
+Requires Bedrock access; costs tokens (about $0.15-0.30 per full run).
 """
 from __future__ import annotations
 

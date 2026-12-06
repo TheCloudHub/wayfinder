@@ -12,6 +12,7 @@ Onboarding RAG system, using lightweight [ADRs](https://adr.github.io/).
 | [0005](0005-offline-ingestion.md) | Offline ingestion of docs and URLs (no live tool calls) | Accepted |
 | [0006](0006-mcp-servers-as-ingestion-source.md) | MCP servers as an ingestion source, secure by default | Accepted |
 | [0007](0007-lambda-deployment-and-guarded-cd.md) | Serverless deployment on Lambda with a guarded CD pipeline | Accepted |
+| [0008](0008-llm-judge-evaluation.md) | LLM-as-a-judge evaluation with Amazon Ergo | Accepted |
 
 ## Format
 
