@@ -28,6 +28,7 @@ jobs:
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
       TF_VAR_name: ${{ vars.APP_NAME }}
+      TF_VAR_function_name: ${{ vars.FUNCTION_NAME }}
       TF_VAR_s3_vector_bucket: ${{ vars.S3_VECTOR_BUCKET }}
       TF_VAR_mcp_servers_json: ${{ vars.MCP_SERVERS_JSON }}
       TF_VAR_mcp_ingest_api_enabled: ${{ vars.MCP_INGEST_API_ENABLED || 'false' }}
@@ -72,7 +73,7 @@ jobs:
       # does in phase 1), and mask the Function URL before any plan output.
       - name: Resolve deployed image and mask Function URL
         env:
-          FUNCTION: ${{ vars.APP_NAME }}
+          FUNCTION: ${{ vars.FUNCTION_NAME || vars.APP_NAME }}
         run: |
           set -euo pipefail
           if out=$(aws lambda get-function --function-name "$FUNCTION" \

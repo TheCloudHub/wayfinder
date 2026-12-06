@@ -29,6 +29,9 @@ jobs:
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
       # Provider allowed_account_ids: Terraform refuses any other account.
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+      # Lambda function name (empty = APP_NAME). Changing it replaces the
+      # function, which this workflow refuses; rotate it with an admin apply.
+      TF_VAR_function_name: ${{ vars.FUNCTION_NAME }}
       # MCP data sources (optional). Passed via env, never interpolated into a
       # shell script. The JSON may only hold ${ssm:...}/${ENV} secret references;
       # Terraform rejects inline tokens at plan time.
@@ -96,7 +99,7 @@ jobs:
       # (plan diffs, outputs): the repo is public, so its logs are too.
       - name: Resolve deployed image and mask Function URL
         env:
-          FUNCTION: ${{ vars.APP_NAME }}
+          FUNCTION: ${{ vars.FUNCTION_NAME || vars.APP_NAME }}
         run: |
           set -euo pipefail
           if out=$(aws lambda get-function --function-name "$FUNCTION" \

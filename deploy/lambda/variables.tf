@@ -26,6 +26,19 @@ variable "name" {
   default     = "wayfinder"
 }
 
+variable "function_name" {
+  type        = string
+  description = "Lambda function name. Empty = var.name. Changing it replaces the function, so its Function URL changes too (used once to rotate a leaked URL)."
+  default     = ""
+
+  # The deploy/plan roles and the permissions boundary are scoped to
+  # "<name>*", so the function must stay under that prefix.
+  validation {
+    condition     = var.function_name == "" || startswith(var.function_name, var.name)
+    error_message = "function_name must start with var.name (IAM policies are scoped to that prefix)."
+  }
+}
+
 variable "image_uri" {
   type        = string
   description = "ECR image URI (with tag or digest) for the Lambda container. Leave blank on first apply to create the ECR repo only."

@@ -91,6 +91,30 @@ run "rejects_public_mcp_ingest" {
   expect_failures = [var.mcp_ingest_api_enabled]
 }
 
+run "function_name_override" {
+  command = plan
+
+  variables {
+    image_uri     = "111122223333.dkr.ecr.us-east-1.amazonaws.com/wayfinder:abc"
+    function_name = "wayfinder-api"
+  }
+
+  assert {
+    condition     = aws_lambda_function.this[0].function_name == "wayfinder-api" && aws_cloudwatch_log_group.this.name == "/aws/lambda/wayfinder-api"
+    error_message = "function_name must name both the function and its log group."
+  }
+}
+
+run "rejects_function_name_outside_prefix" {
+  command = plan
+
+  variables {
+    function_name = "other-app"
+  }
+
+  expect_failures = [var.function_name]
+}
+
 run "rejects_wildcard_cors" {
   command = plan
 
