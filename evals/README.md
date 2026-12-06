@@ -45,4 +45,4 @@ python -m scripts.eval --calibrate evals/labels.jsonl
 
 ## Cost
 
-A full run is 30 answers × 3 judge samples, about $0.15–0.30 in Bedrock tokens. Run it through the gated **Eval** workflow, not on every push.
+A full run is 30 answers × 3 judge samples, about $0.15–0.30 in Bedrock tokens. Run it through the gated **Eval** workflow, not on every push. Only users in the `EVAL_ALLOWED_ACTORS` repo variable (JSON list, default `["restlessankyyy"]`) may start or re-run it, and the production reviewer must approve before any Bedrock call.

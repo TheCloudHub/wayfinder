@@ -20,7 +20,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Bedrock calls cost money: only allowlisted users may start or re-run Eval.
+  # Fails before the production approval request, so no AWS call is made.
+  authorize:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check actor
+        env:
+          ALLOWED: ${{ vars.EVAL_ALLOWED_ACTORS || '["restlessankyyy"]' }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          for user in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            if ! jq -e --arg u "$user" 'index($u) != null' <<<"$ALLOWED" >/dev/null; then
+              echo "::error::$user may not run Eval (costs Bedrock tokens). Ask a maintainer."
+              exit 1
+            fi
+          done
+          echo "Authorized: $TRIGGERING_ACTOR"
+
   eval:
+    needs: authorize
     runs-on: ubuntu-latest
     environment: production
     env:

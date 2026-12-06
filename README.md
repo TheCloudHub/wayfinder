@@ -226,7 +226,8 @@ pipeline must not change itself:
   `Revoke*` actions. It can write the Lambda role only while that role
   carries the **permissions boundary** `wayfinder-lambda-boundary`, so it
   cannot escalate through the app's role;
-- a Bedrock-only **eval role** for the Eval workflow;
+- a Bedrock-only **eval role** for the Eval workflow, which only users in
+  `EVAL_ALLOWED_ACTORS` may start;
 - the read-only **plan role**, which only `main` can assume (weekly drift
   check);
 - the **state bucket** (versioned, SSE-S3, TLS-only policy, public access
