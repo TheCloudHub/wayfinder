@@ -99,8 +99,8 @@ def node(id_, x, y, icon, label, size=S):
 NODE_STEPS = {
     "dev": {1}, "lambda": {1, 2, 3, 4, 5, 6, 7, 8}, "titan": {2, 6}, "nova": {4}, "s3v": {3, 6},
     "kb": {5}, "web": {5}, "mcp": {5}, "role": {10}, "ssm": {7}, "cw": {8},
-    "ecr": {9}, "deployrole": {10}, "state": {10}, "trail": {10},
-    "gh": {9}, "gha": {9, 10}, "tf": {10},
+    "ecr": {9}, "deployrole": {10, 11}, "state": {10}, "trail": {10},
+    "gh": {9}, "gha": {9, 10, 11}, "tf": {10}, "ergo": {11},
 }
 
 
@@ -111,8 +111,9 @@ node("mcp", 102, 615, brand_tile("modelcontextprotocol", "111111"), "MCP servers
 
 node("lambda", 412, 330, aws("architecture-service", "AWSLambda", 72),
      "AWS Lambda<br><span>wayfinder-api &middot; live</span>", 72)
-node("titan", 700, 258, aws("architecture-service", "AmazonBedrock"), "Titan Text<br><span>Embeddings v2</span>")
-node("nova", 900, 258, aws("architecture-service", "AmazonNova"), "Amazon Nova<br><span>2 Lite &middot; Converse</span>")
+node("titan", 684, 258, aws("architecture-service", "AmazonBedrock"), "Titan Text<br><span>Embeddings v2</span>")
+node("nova", 834, 258, aws("architecture-service", "AmazonNova"), "Amazon Nova<br><span>2 Lite &middot; Converse</span>")
+node("ergo", 984, 258, aws("architecture-service", "AmazonBedrock"), "Amazon Ergo<br><span>LLM judge &middot; eval</span>")
 node("s3v", 900, 398, aws("resource", "AmazonSimpleStorageServiceS3Vectors"),
      "Amazon S3 Vectors<br><span>knowledge-base index</span>")
 node("role", 362, 512, aws("resource", "AWSIdentityAccessManagementRole"), "IAM role<br><span>execution &middot; boundary</span>")
@@ -130,7 +131,7 @@ node("trail", 990, 690, aws("architecture-service", "AWSCloudTrail"),
      "AWS CloudTrail<br><span>state audit &middot; alert</span>")
 
 node("gh", 80, 880, brand_tile("github", "181717"), "GitHub<br><span>repository</span>")
-node("gha", 260, 880, brand_tile("githubactions", "2088FF"), "GitHub Actions<br><span>CI &middot; Deploy &middot; Drift</span>")
+node("gha", 260, 880, brand_tile("githubactions", "2088FF"), "GitHub Actions<br><span>CI &middot; Deploy &middot; Drift &middot; Eval</span>")
 node("tf", 620, 880, brand_tile("terraform", "844FBA"), "Terraform<br><span>reviewed &middot; no-destroy</span>")
 
 
@@ -152,7 +153,7 @@ groups = [
     # x, y, w, h, class, label, icon
     (300, 108, 800, 742, "g-cloud", "AWS Cloud", aws("architecture-group", "AWSCloudlogo", 32)),
     (322, 208, 756, 424, "g-region", "Region &middot; us-east-1", aws("architecture-group", "Region", 32)),
-    (660, 228, 396, 138, "g-generic", "Amazon Bedrock", ""),
+    (650, 228, 420, 138, "g-generic", "Amazon Bedrock", ""),
     (40, 300, 200, 460, "g-generic", "External sources", ""),
     (40, 860, 720, 150, "g-generic", "GitHub", ""),
 ]
@@ -164,7 +165,7 @@ E = [
     # 1 request: runs above the Region group, enters Lambda from the top
     ([side("dev", "r"), (480, 178), (480, 330)], False, "Function URL (AWS_IAM)", (392, 163), True),
     # 2/4 Bedrock
-    ([side("lambda", "r", -20), (600, 346), (600, 297), (660, 297)], False, None, None, True),
+    ([side("lambda", "r", -20), (600, 346), (600, 297), (650, 297)], False, None, None, True),
     # 3/6 S3 Vectors
     ([side("lambda", "r", 14), (928, 380), side("s3v", "t")], False, None, None, True),
     # 5 ingestion bus (feeders have no arrowheads; one arrow into Lambda)
@@ -182,24 +183,27 @@ E = [
     # 10 deploy
     ([side("gha", "r"), side("tf", "l")], False, "runs", (450, 896), True),
     ([side("tf", "t"), (648, 788)], False, "OIDC", (648, 832), True),
-    ([side("deployrole", "t"), (648, 633)], False, "apply", (690, 662), True),
+    ([side("deployrole", "t"), (648, 633)], False, "apply", (606, 662), True),
     ([side("deployrole", "r"), side("state", "l")], True, "state", (762, 704), True),
     ([side("state", "r"), side("trail", "l")], True, "audit", (933, 704), True),
     # GitHub -> Actions
     ([side("gh", "r"), side("gha", "l")], False, None, None, True),
+    # 11 eval: the Bedrock-only eval role calls the judge
+    ([side("deployrole", "t", 18), (666, 650), (1088, 650), (1088, 282), side("ergo", "r")],
+     True, "eval role &rarr; judge", (930, 664), True),
 ]
 
 # Steps each connector belongs to, in the order of E above.
 EDGE_STEPS = [
     {1}, {2, 4, 6}, {3, 6}, {5}, {5}, {5}, {7, 8}, {8}, {10},
-    {9}, {9}, {10}, {10}, {10}, {10}, {10}, {9},
+    {9}, {9}, {10}, {10}, {10}, {10}, {10}, {9}, {11},
 ]
 assert len(EDGE_STEPS) == len(E)
 
 # Step badges: number -> (x, y)
 B = {
     1: (250, 178), 2: (600, 322), 3: (720, 380), 4: (632, 297), 5: (270, 435),
-    6: (840, 380), 7: (530, 490), 8: (700, 490), 9: (288, 770), 10: (648, 662),
+    6: (840, 380), 7: (530, 490), 8: (700, 490), 9: (288, 770), 10: (648, 662), 11: (1088, 470),
 }
 
 STEPS = [
@@ -213,6 +217,7 @@ STEPS = [
     ("Observe", "Full error detail goes to <b>CloudWatch Logs</b>. Callers get specific error codes without internals."),
     ("Build", "Changes reach <code>main</code> only by pull request. <b>GitHub Actions</b> runs CI (tests, SAST, dependency and secret scans, <code>terraform test</code>, TFLint, Checkov), then pushes a linux/amd64 image to <b>Amazon ECR</b>."),
     ("Deploy", "After reviewer approval, <b>Terraform</b> assumes the deploy role via <b>GitHub OIDC</b> and applies with a no-destroy guard. The execution role is capped by a permissions boundary. State in S3 is audited by <b>CloudTrail</b>; a weekly drift check uses a read-only role."),
+    ("Evaluate", "The <b>Eval</b> workflow runs only for allowlisted users and after reviewer approval. With the Bedrock-only eval role it regenerates answers, and <b>Amazon Ergo</b> judges groundedness, relevance and abstention (median of 3) against quality gates."),
 ]
 
 
