@@ -12,6 +12,10 @@ Rebuild the HTML and the README image:
     tmp=$(mktemp -d)
     (cd "$tmp" && npm init -y >/dev/null &&
      npm install --ignore-scripts aws-icons@3.3.0 simple-icons@16.39.0)
+    # Amazon Ergo has no architecture icon; use the logo from its Bedrock
+    # model card (the script trims it; needs Pillow).
+    mkdir -p "$tmp/node_modules/aws-docs" && curl -so "$tmp/node_modules/aws-docs/amazon-ergo.png" \
+      https://docs.aws.amazon.com/images/bedrock/latest/userguide/images/models/nova2pro.png
     python scripts/make_architecture.py "$tmp/node_modules" docs/architecture.html
 
     # 2x screenshot with any Chromium-based browser, then crop to content
@@ -40,6 +44,8 @@ usage: python scripts/make_architecture.py <icons node_modules dir> <output html
        [--gif <output gif> --browser <chromium binary>]
 """
 import argparse
+import base64
+import io
 import re
 import subprocess
 import tempfile
@@ -83,6 +89,23 @@ def brand_tile(slug, color, size=S):
     return f'<div class="tile" style="width:{size}px;height:{size}px">{inner}</div>'
 
 
+def docs_tile(name, size=S):
+    """PNG logo from the AWS docs, trimmed to its content, on a light tile."""
+    from PIL import Image, ImageChops  # dev-only dependency
+
+    im = Image.open(NM / "aws-docs" / f"{name}.png").convert("RGBA")
+    # The docs image sits on white: make near-white transparent, then crop.
+    r, g, b, a = im.split()
+    ink = ImageChops.darker(ImageChops.darker(r, g), b).point(lambda v: 0 if v > 245 else 255)
+    im.putalpha(ImageChops.multiply(a, ink))
+    im = im.crop(im.getchannel("A").getbbox())
+    buf = io.BytesIO()
+    im.save(buf, "PNG", optimize=True)
+    uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    inner = f'<img src="{uri}" alt="" style="max-width:{int(size * 0.6)}px;max-height:{int(size * 0.6)}px">'
+    return f'<div class="tile" style="width:{size}px;height:{size}px">{inner}</div>'
+
+
 def brand(slug, color, size=16):
     return svg(SI / f"{slug}.svg", size, f"#{color}")
 
@@ -113,7 +136,7 @@ node("lambda", 412, 330, aws("architecture-service", "AWSLambda", 72),
      "AWS Lambda<br><span>wayfinder-api &middot; live</span>", 72)
 node("titan", 684, 258, aws("architecture-service", "AmazonBedrock"), "Titan Text<br><span>Embeddings v2</span>")
 node("nova", 834, 258, aws("architecture-service", "AmazonNova"), "Amazon Nova<br><span>2 Lite &middot; Converse</span>")
-node("ergo", 984, 258, aws("architecture-service", "AmazonBedrock"), "Amazon Ergo<br><span>LLM judge &middot; eval</span>")
+node("ergo", 984, 258, docs_tile("amazon-ergo"), "Amazon Ergo<br><span>LLM judge &middot; eval</span>")
 node("s3v", 900, 398, aws("resource", "AmazonSimpleStorageServiceS3Vectors"),
      "Amazon S3 Vectors<br><span>knowledge-base index</span>")
 node("role", 362, 512, aws("resource", "AWSIdentityAccessManagementRole"), "IAM role<br><span>execution &middot; boundary</span>")
@@ -351,7 +374,7 @@ def render(step=None):
   {''.join(labels)}
   {badges}
   <div class="steps"><h2>How it works</h2><ol>{steps_html}</ol></div>
-  <div class="foot">Icons: AWS Architecture Icons (via aws-icons, MIT) &middot; brand logos from Simple Icons (CC0). Trademarks belong to their owners.</div>
+  <div class="foot">Icons: AWS Architecture Icons (via aws-icons, MIT), Amazon Ergo logo from its Bedrock model card &middot; brand logos from Simple Icons (CC0). Trademarks belong to their owners.</div>
 </div>
 </body>
 </html>
