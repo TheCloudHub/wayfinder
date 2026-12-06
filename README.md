@@ -11,9 +11,9 @@ guides and AWS FinOps guardrails.
 
 ## Architecture
 
-![Animated Wayfinder architecture on AWS: a developer calls a Lambda Function URL (AWS_IAM); Lambda embeds with Titan, retrieves from S3 Vectors, answers with Amazon Nova 2 Lite, ingests from the seed knowledge base, web docs and MCP servers, reads MCP secrets from Parameter Store and logs to CloudWatch; GitHub Actions builds to ECR and Terraform deploys through an OIDC role; CloudTrail audits the Terraform state](docs/architecture.gif)
+![Animated Wayfinder architecture on AWS: a developer calls a Lambda Function URL (AWS_IAM); Lambda embeds with Titan, retrieves from S3 Vectors, answers with Amazon Nova 2 Lite, ingests from the seed knowledge base, web docs and MCP servers, reads MCP secrets from Parameter Store and logs to CloudWatch; GitHub Actions builds to ECR and Terraform deploys through an OIDC role; CloudTrail audits the Terraform state; the gated Eval workflow uses the eval role to have Amazon Ergo judge answer quality](docs/architecture.gif)
 
-Animated walkthrough of the ten steps. Static version: [`docs/architecture.png`](docs/architecture.png). Source: [`docs/architecture.html`](docs/architecture.html) (self-contained; open it in a browser).
+Animated walkthrough of the eleven steps. Static version: [`docs/architecture.png`](docs/architecture.png). Source: [`docs/architecture.html`](docs/architecture.html) (self-contained; open it in a browser).
 Design notes and the component-level view: [`docs/architecture.md`](docs/architecture.md).
 
 ## Setup
