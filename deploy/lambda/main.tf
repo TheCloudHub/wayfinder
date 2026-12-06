@@ -68,6 +68,9 @@ data "aws_iam_policy_document" "assume" {
 resource "aws_iam_role" "lambda" {
   name               = "${var.name}-lambda"
   assume_role_policy = data.aws_iam_policy_document.assume.json
+  # Created by deploy/bootstrap. The deploy role can only write this role's
+  # policies while the boundary is attached, so it caps what the app can do.
+  permissions_boundary = "arn:aws:iam::${local.account_id}:policy/${var.name}-lambda-boundary"
 }
 
 resource "aws_iam_role_policy_attachment" "basic" {

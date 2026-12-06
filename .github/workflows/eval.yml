@@ -30,24 +30,26 @@ jobs:
       BEDROCK_EMBED_MODEL_ID: amazon.titan-embed-text-v2:0
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@v2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          # Bedrock-only role; it cannot touch any infrastructure.
+          role-to-assume: ${{ vars.AWS_EVAL_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-duration-seconds: 900
+          role-session-name: eval-${{ github.run_id }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.14"
 
@@ -55,4 +57,9 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run evaluation (gated)
-        run: python -m scripts.eval --top-k "${{ inputs.top_k }}" --check
+        # Via env, never interpolated into the script (injection-safe).
+        env:
+          TOP_K: ${{ inputs.top_k }}
+        run: |
+          [[ "$TOP_K" =~ ^[0-9]{1,2}$ ]] || { echo "::error::top_k must be 1-99"; exit 1; }
+          python -m scripts.eval --top-k "$TOP_K" --check

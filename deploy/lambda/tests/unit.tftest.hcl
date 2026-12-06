@@ -42,6 +42,15 @@ run "image_deploys_iam_protected_url" {
   }
 }
 
+run "lambda_role_has_boundary" {
+  command = plan
+
+  assert {
+    condition     = aws_iam_role.lambda.permissions_boundary == "arn:aws:iam::111122223333:policy/wayfinder-lambda-boundary"
+    error_message = "The Lambda role must carry the bootstrap permissions boundary."
+  }
+}
+
 run "mcp_off_by_default" {
   command = plan
 

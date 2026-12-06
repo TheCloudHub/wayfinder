@@ -81,6 +81,22 @@ production through a bad plan.
     `>= 1.11`; provider lock files are committed and CI inits with
     `-lockfile=readonly`. CI adds `terraform test`, TFLint and Checkov.
   - ECR tags are immutable; a redeploy of an existing tag reuses the image.
+  - The deploy role can create or change the Lambda execution role only
+    while it carries the `wayfinder-lambda-boundary` permissions boundary,
+    may attach only the two Lambda execution managed policies, may pass the
+    role only to Lambda, and is explicitly denied removing or editing the
+    boundary. This closes the escalation path "write an admin policy onto
+    the Lambda role, then run code with it".
+  - The Eval workflow uses its own Bedrock-only role; the deploy role lost
+    its Bedrock permissions.
+  - Account baseline (zero cost): a multi-Region management-events trail and
+    an IAM Access Analyzer. GuardDuty is **not** enabled, to stay at zero
+    fixed cost (about $1-4/month at this size); enable it if the account
+    grows.
+  - GitHub: Actions pinned to commit SHAs (Dependabot keeps them current),
+    `main` protected by a ruleset (pull request, required CI checks, no force
+    push or deletion), and the `production` environment deploys only from
+    `main` after a reviewer approves.
 - **Decision: no customer-managed KMS key.** State, audit logs, ECR and logs
   use AWS-managed encryption (SSE-S3 / service defaults), keeping fixed cost
   at zero. A CMK (about $1/month) would add key-level access control and KMS

@@ -223,14 +223,20 @@ pipeline must not change itself:
 - the GitHub OIDC provider;
 - the **deploy (apply) role**, which only jobs in the `production`
   environment can assume, and which holds no `Delete*`, `Detach*` or
-  `Revoke*` actions;
+  `Revoke*` actions. It can write the Lambda role only while that role
+  carries the **permissions boundary** `wayfinder-lambda-boundary`, so it
+  cannot escalate through the app's role;
+- a Bedrock-only **eval role** for the Eval workflow;
 - the read-only **plan role**, which only `main` can assume (weekly drift
   check);
 - the **state bucket** (versioned, SSE-S3, TLS-only policy, public access
   blocked, old versions expired after 90 days);
 - a CloudTrail **data-events trail** on the state objects and an alert when
   anyone other than the pipeline roles writes or deletes the Lambda state or
-  its lock.
+  its lock;
+- a zero-cost **account baseline**: a multi-Region management-events trail
+  and an IAM Access Analyzer (`enable_account_baseline = false` if your
+  organization already provides them).
 
 Its own state lives in the state bucket under `bootstrap/`, a key neither
 pipeline role can read or write:
@@ -249,7 +255,8 @@ terraform plan && terraform apply           # with admin credentials
 
 Then set these repository variables from the outputs and settings:
 `AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN`, `AWS_PLAN_ROLE_ARN`,
-`TF_STATE_BUCKET`. Give the `production` environment a required reviewer.
+`AWS_EVAL_ROLE_ARN`, `TF_STATE_BUCKET`. Give the `production` environment a
+required reviewer, and protect `main` (pull request and green CI required).
 To get tamper alerts by email, set `alert_email` and confirm the subscription.
 
 **Checks.** CI runs `terraform fmt`, `validate`, `terraform test` (mocked

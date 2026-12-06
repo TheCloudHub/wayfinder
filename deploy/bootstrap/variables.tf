@@ -80,6 +80,18 @@ variable "audit_log_retention_days" {
   default     = 365
 }
 
+variable "mcp_ssm_prefix" {
+  type        = string
+  description = "SSM prefix the Lambda may read MCP secrets from; must match deploy/lambda's mcp_ssm_prefix (bounded in boundary.tf)."
+  default     = "/wayfinder/mcp/"
+}
+
+variable "enable_account_baseline" {
+  type        = bool
+  description = "Create the account-wide baseline (management-events trail, IAM Access Analyzer). Turn off if another stack or AWS Organizations already provides it."
+  default     = true
+}
+
 variable "enable_lambda_vpc" {
   type        = bool
   description = "Grant the deploy role the EC2 permissions needed to run the Lambda in a VPC."

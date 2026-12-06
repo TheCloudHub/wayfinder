@@ -52,7 +52,7 @@ run "deploy_role_cannot_delete" {
 
   assert {
     condition = length([
-      for a in flatten([for s in data.aws_iam_policy_document.deploy.statement : s.actions]) :
+      for a in flatten([for s in data.aws_iam_policy_document.deploy.statement : s.actions if try(s.effect, null) != "Deny"]) :
       a if can(regex("^(lambda|iam|logs|ecr|ec2):(Delete|Detach|Revoke)", a))
     ]) == 0
     error_message = "The deploy role must hold no Delete/Detach/Revoke actions on stack resources."
@@ -81,4 +81,37 @@ run "rejects_lambda_key_under_bootstrap" {
   }
 
   expect_failures = [var.lambda_state_key]
+}
+
+run "lambda_role_writes_require_boundary" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for st in data.aws_iam_policy_document.deploy.statement :
+      anytrue([for c in st.condition : c.variable == "iam:PermissionsBoundary"])
+      if length(setintersection(toset(st.actions), toset(["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary"]))) > 0 && try(st.effect, null) != "Deny"
+    ])
+    error_message = "Every deploy-role statement that can write the Lambda role must require the permissions boundary."
+  }
+
+  assert {
+    condition = anytrue([
+      for st in data.aws_iam_policy_document.deploy.statement :
+      try(st.effect, null) == "Deny" && contains(st.actions, "iam:DeleteRolePermissionsBoundary")
+    ])
+    error_message = "The deploy role must be explicitly denied removing the boundary."
+  }
+}
+
+run "eval_role_is_bedrock_only" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for a in flatten([for st in data.aws_iam_policy_document.eval.statement : st.actions]) :
+      startswith(a, "bedrock:")
+    ])
+    error_message = "The eval role may only invoke Bedrock."
+  }
 }

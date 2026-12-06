@@ -1,8 +1,9 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  account_id     = data.aws_caller_identity.current.account_id
-  state_bucket_a = "arn:aws:s3:::${var.state_bucket_name}"
+  account_id      = data.aws_caller_identity.current.account_id
+  state_bucket_a  = "arn:aws:s3:::${var.state_bucket_name}"
+  lambda_role_arn = "arn:aws:iam::${local.account_id}:role/${var.name}-lambda"
 }
 
 # Bootstrap is applied by an ADMIN and owns everything the pipeline must not
@@ -77,17 +78,6 @@ data "aws_iam_policy_document" "deploy" {
     resources = ["*"]
   }
 
-  # Bedrock invoke for the CI eval job (embeddings + LLM judge). Scoped to
-  # Amazon foundation models and this account's inference profiles.
-  statement {
-    sid     = "BedrockInvoke"
-    actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-    resources = [
-      "arn:aws:bedrock:*::foundation-model/amazon.*",
-      "arn:aws:bedrock:*:${local.account_id}:inference-profile/*",
-    ]
-  }
-
   statement {
     sid = "EcrRepo"
     actions = [
@@ -139,19 +129,78 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
-    sid = "IamForLambdaRole"
+    sid = "IamLambdaRoleRead"
     actions = [
-      "iam:CreateRole",
       "iam:GetRole",
-      "iam:PutRolePolicy",
       "iam:GetRolePolicy",
-      "iam:AttachRolePolicy",
       "iam:ListRolePolicies",
       "iam:ListAttachedRolePolicies",
       "iam:TagRole",
-      "iam:PassRole",
     ]
-    resources = ["arn:aws:iam::${local.account_id}:role/${var.name}-lambda"]
+    resources = [local.lambda_role_arn]
+  }
+
+  # Create or change the Lambda role only while it carries the boundary
+  # (boundary.tf), so its permissions can never exceed that ceiling.
+  statement {
+    sid = "IamLambdaRoleBounded"
+    actions = [
+      "iam:CreateRole",
+      "iam:PutRolePolicy",
+      "iam:PutRolePermissionsBoundary",
+    ]
+    resources = [local.lambda_role_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [aws_iam_policy.lambda_boundary.arn]
+    }
+  }
+
+  # Managed policies: only the two Lambda execution policies, and only with
+  # the boundary in place.
+  statement {
+    sid       = "IamLambdaRoleAttach"
+    actions   = ["iam:AttachRolePolicy"]
+    resources = [local.lambda_role_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [aws_iam_policy.lambda_boundary.arn]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "iam:PolicyARN"
+      values = [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
+      ]
+    }
+  }
+
+  statement {
+    sid       = "IamPassLambdaRoleToLambdaOnly"
+    actions   = ["iam:PassRole"]
+    resources = [local.lambda_role_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["lambda.amazonaws.com"]
+    }
+  }
+
+  # Belt and braces: never remove or rewrite the boundary.
+  statement {
+    sid    = "DenyBoundaryTampering"
+    effect = "Deny"
+    actions = [
+      "iam:DeleteRolePermissionsBoundary",
+      "iam:CreatePolicyVersion",
+      "iam:DeletePolicy",
+      "iam:DeletePolicyVersion",
+      "iam:SetDefaultPolicyVersion",
+    ]
+    resources = [local.lambda_role_arn, aws_iam_policy.lambda_boundary.arn]
   }
 
   statement {
@@ -345,4 +394,30 @@ resource "aws_iam_role_policy" "plan" {
   name   = "${var.name}-plan"
   role   = aws_iam_role.plan.id
   policy = data.aws_iam_policy_document.plan.json
+}
+
+# ── Eval role (Bedrock only) ─────────────────────────────────────────────────
+# The Eval workflow only calls Bedrock (local vector store), so it gets its
+# own role instead of borrowing the deploy role's infrastructure permissions.
+resource "aws_iam_role" "eval" {
+  name                 = "${var.name}-eval"
+  assume_role_policy   = data.aws_iam_policy_document.assume.json # production environment only
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "eval" {
+  statement {
+    sid     = "BedrockInvoke"
+    actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+    resources = [
+      "arn:aws:bedrock:*::foundation-model/amazon.*",
+      "arn:aws:bedrock:*:${local.account_id}:inference-profile/*",
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "eval" {
+  name   = "${var.name}-eval"
+  role   = aws_iam_role.eval.id
+  policy = data.aws_iam_policy_document.eval.json
 }

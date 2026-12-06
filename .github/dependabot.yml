@@ -1,11 +1,15 @@
-# Security-only Dependabot.
+# Dependabot.
 #
-# Scheduled version-update PRs are intentionally disabled to keep noise low.
-# Dependabot **security updates** remain enabled at the repository level and will
-# open PRs only when a dependency has a known vulnerability
-# (Settings > Code security > Dependabot security updates).
-#
-# To re-enable routine version bumps later, add `updates:` entries here (see
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates).
+# Language dependencies: security updates only (enabled at the repository
+# level), to keep noise low. GitHub Actions are pinned to commit SHAs, so a
+# weekly version-update run keeps those pins (and their # vX.Y.Z comments)
+# current.
 version: 2
-updates: []
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

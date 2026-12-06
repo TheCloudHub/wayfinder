@@ -6,9 +6,11 @@
 # a hand edit).
 
 locals {
-  trail_name   = "${var.name}-tfstate-audit"
-  trail_arn    = "arn:aws:cloudtrail:${var.aws_region}:${local.account_id}:trail/${local.trail_name}"
-  audit_bucket = "${var.state_bucket_name}-audit"
+  trail_name        = "${var.name}-tfstate-audit"
+  trail_arn         = "arn:aws:cloudtrail:${var.aws_region}:${local.account_id}:trail/${local.trail_name}"
+  audit_bucket      = "${var.state_bucket_name}-audit"
+  account_trail_arn = "arn:aws:cloudtrail:${var.aws_region}:${local.account_id}:trail/${var.name}-account"
+  audit_trail_arns  = var.enable_account_baseline ? [local.trail_arn, local.account_trail_arn] : [local.trail_arn]
 }
 
 resource "aws_s3_bucket" "audit" {
@@ -87,7 +89,7 @@ data "aws_iam_policy_document" "audit_bucket" {
     condition {
       test     = "StringEquals"
       variable = "aws:SourceArn"
-      values   = [local.trail_arn]
+      values   = local.audit_trail_arns
     }
   }
 
@@ -102,7 +104,7 @@ data "aws_iam_policy_document" "audit_bucket" {
     condition {
       test     = "StringEquals"
       variable = "aws:SourceArn"
-      values   = [local.trail_arn]
+      values   = local.audit_trail_arns
     }
     condition {
       test     = "StringEquals"
