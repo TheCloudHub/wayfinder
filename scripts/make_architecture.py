@@ -26,17 +26,33 @@ Rebuild the HTML and the README image:
     out.quantize(colors=256, dither=Image.Dither.NONE).save("docs/architecture.png", optimize=True)
     PY
 
+Animated walkthrough (README GIF): one frame per "How it works" step, the
+step's path highlighted and the rest dimmed. Needs Pillow and a Chromium-based
+browser:
+
+    python scripts/make_architecture.py "$tmp/node_modules" docs/architecture.html \
+      --gif docs/architecture.gif --browser "<chrome or brave binary>"
+
 Every SVG is checked for scripts, event handlers and external references
 before it is inlined.
 
 usage: python scripts/make_architecture.py <icons node_modules dir> <output html>
+       [--gif <output gif> --browser <chromium binary>]
 """
+import argparse
 import re
-import sys
+import subprocess
+import tempfile
 from pathlib import Path
 
-NM = Path(sys.argv[1])
-OUT = Path(sys.argv[2])
+_ap = argparse.ArgumentParser(description="Generate the Wayfinder architecture diagram.")
+_ap.add_argument("icons", type=Path, help="node_modules dir with aws-icons and simple-icons")
+_ap.add_argument("out", type=Path, help="output HTML")
+_ap.add_argument("--gif", type=Path, help="also write an animated step-by-step GIF")
+_ap.add_argument("--browser", help="Chromium-based browser binary for --gif screenshots")
+ARGS = _ap.parse_args()
+NM = ARGS.icons
+OUT = ARGS.out
 AWS = NM / "aws-icons" / "icons"
 SI = NM / "simple-icons" / "icons"
 BAD = re.compile(r"<script|javascript:|\bon[a-z]+\s*=|<foreignObject|href\s*=\s*\"http", re.I)
@@ -77,6 +93,15 @@ N = {}
 
 def node(id_, x, y, icon, label, size=S):
     N[id_] = (x, y, icon, label, size)
+
+
+# Which "How it works" steps each node takes part in (for the GIF).
+NODE_STEPS = {
+    "dev": {1}, "lambda": {1, 2, 3, 4, 5, 6, 7, 8}, "titan": {2, 6}, "nova": {4}, "s3v": {3, 6},
+    "kb": {5}, "web": {5}, "mcp": {5}, "role": {10}, "ssm": {7}, "cw": {8},
+    "ecr": {9}, "deployrole": {10}, "state": {10}, "trail": {10},
+    "gh": {9}, "gha": {9, 10}, "tf": {10},
+}
 
 
 node("dev", 102, 150, aws("resource", "User"), "Developer<br><span>browser or API client</span>")
@@ -164,6 +189,13 @@ E = [
     ([side("gh", "r"), side("gha", "l")], False, None, None, True),
 ]
 
+# Steps each connector belongs to, in the order of E above.
+EDGE_STEPS = [
+    {1}, {2, 4, 6}, {3, 6}, {5}, {5}, {5}, {7, 8}, {8}, {10},
+    {9}, {9}, {10}, {10}, {10}, {10}, {10}, {9},
+]
+assert len(EDGE_STEPS) == len(E)
+
 # Step badges: number -> (x, y)
 B = {
     1: (250, 178), 2: (600, 322), 3: (720, 380), 4: (632, 297), 5: (270, 435),
@@ -187,41 +219,6 @@ STEPS = [
 def path_d(pts):
     return "M" + " L".join(f"{x:.0f},{y:.0f}" for x, y in pts)
 
-
-edges = []
-labels = []
-for pts, dashed, label, xy, head in E:
-    cls = "e dash" if dashed else "e"
-    marker = ' marker-end="url(#arrow)"' if head else ""
-    edges.append(f'<path class="{cls}" d="{path_d(pts)}"{marker}/>')
-    if label:
-        labels.append(f'<div class="elabel" style="left:{xy[0]}px;top:{xy[1]}px">{label}</div>')
-
-nodes_html = []
-for id_, (x, y, icon, label, s) in N.items():
-    nodes_html.append(
-        f'<div class="node" id="{id_}" style="left:{x + s / 2 - 80:.0f}px;top:{y}px">'
-        f'<div class="icon" style="height:{s}px">{icon}</div><div class="label">{label}</div></div>'
-    )
-
-stack = "".join(
-    f'<span class="bt">{brand(slug, col)}</span>'
-    for slug, col in [("docker", "1D63ED"), ("python", "3776AB"), ("fastapi", "009688"),
-                      ("langchain", "1C3C3C"), ("modelcontextprotocol", "111111")]
-)
-lx0, ly0, *_ = N["lambda"]
-stack_html = f'<div class="stack" style="left:{lx0 + 36 - 80}px;top:{ly0 + 72 + 40}px">{stack}</div>'
-
-groups_html = "".join(
-    f'<div class="group {cls}" style="left:{x}px;top:{y}px;width:{w}px;height:{h}px">'
-    f'<div class="glabel">{f"<span class=gi>{ic}</span>" if ic else ""}<span>{lab}</span></div></div>'
-    for x, y, w, h, cls, lab, ic in groups
-)
-badges = "".join(f'<div class="badge" style="left:{x}px;top:{y}px">{n}</div>' for n, (x, y) in B.items())
-steps_html = "".join(
-    f'<li><span class="badge s">{i}</span><div><b class="sh">{h}</b> {t}</div></li>'
-    for i, (h, t) in enumerate(STEPS, 1)
-)
 
 CSS = f"""
 *{{box-sizing:border-box}}
@@ -261,9 +258,70 @@ svg.edges{{position:absolute;left:0;top:0;pointer-events:none}}
 .steps .sh{{color:#232f3e}}
 code{{font-family:Menlo,Consolas,monospace;font-size:11px;background:#f2f3f3;padding:0 3px;border-radius:3px}}
 .foot{{position:absolute;left:40px;bottom:8px;font-size:10px;color:#879196}}
+.dim{{opacity:.16}}
+path.e.dim{{opacity:.12}}
+path.e.hl{{stroke:#ff9900;stroke-width:3}}
+.elabel.hl{{color:#c45500;font-weight:700}}
+.badge.hl{{background:#ff9900;transform:scale(1.35)}}
+.node.hl .label{{font-weight:700}}
+.steps li.dim{{opacity:.28}}
+.steps li.hl{{background:#fff4e5;border-radius:6px;box-shadow:0 0 0 6px #fff4e5}}
+.steps li.hl .badge.s{{background:#ff9900}}
 """
 
-page = f"""<!DOCTYPE html>
+def state(steps, step):
+    """'' (normal), ' hl' (part of the highlighted step) or ' dim'."""
+    if step is None:
+        return ""
+    return " hl" if step in steps else " dim"
+
+
+def render(step=None):
+    """The page; with `step`, that step's path is highlighted and the rest dimmed."""
+    edges, labels = [], []
+    for (pts, dashed, label, xy, head), steps in zip(E, EDGE_STEPS, strict=True):
+        st = state(steps, step)
+        cls = ("e dash" if dashed else "e") + st
+        arrow = "arrowhl" if st == " hl" else "arrow"
+        marker = f' marker-end="url(#{arrow})"' if head else ""
+        edges.append(f'<path class="{cls}" d="{path_d(pts)}"{marker}/>')
+        if label:
+            labels.append(f'<div class="elabel{st}" style="left:{xy[0]}px;top:{xy[1]}px">{label}</div>')
+
+    nodes_html = []
+    for id_, (x, y, icon, label, s) in N.items():
+        nodes_html.append(
+            f'<div class="node{state(NODE_STEPS[id_], step)}" id="{id_}" style="left:{x + s / 2 - 80:.0f}px;top:{y}px">'
+            f'<div class="icon" style="height:{s}px">{icon}</div><div class="label">{label}</div></div>'
+        )
+
+    stack = "".join(
+        f'<span class="bt">{brand(slug, col)}</span>'
+        for slug, col in [("docker", "1D63ED"), ("python", "3776AB"), ("fastapi", "009688"),
+                          ("langchain", "1C3C3C"), ("modelcontextprotocol", "111111")]
+    )
+    lx0, ly0, *_ = N["lambda"]
+    stack_html = (f'<div class="stack{state(NODE_STEPS["lambda"], step)}" '
+                  f'style="left:{lx0 + 36 - 80}px;top:{ly0 + 72 + 40}px">{stack}</div>')
+
+    groups_html = "".join(
+        f'<div class="group {cls}" style="left:{x}px;top:{y}px;width:{w}px;height:{h}px">'
+        f'<div class="glabel">{f"<span class=gi>{ic}</span>" if ic else ""}<span>{lab}</span></div></div>'
+        for x, y, w, h, cls, lab, ic in groups
+    )
+    badges = "".join(
+        f'<div class="badge{state({n}, step)}" style="left:{x}px;top:{y}px">{n}</div>' for n, (x, y) in B.items()
+    )
+
+    def li_attr(i):
+        return f' class="{state({i}, step).strip()}"' if step else ""
+
+    steps_html = "".join(
+        f'<li{li_attr(i)}><span class="badge s">{i}</span><div><b class="sh">{h}</b> {t}</div></li>'
+        for i, (h, t) in enumerate(STEPS, 1)
+    )
+
+    return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -278,7 +336,9 @@ page = f"""<!DOCTYPE html>
   {groups_html}
   <svg class="edges" width="{W}" height="{H}" viewBox="0 0 {W} {H}">
     <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-    <path d="M0,0 L10,5 L0,10 z" fill="#545b64"/></marker></defs>
+    <path d="M0,0 L10,5 L0,10 z" fill="#545b64"/></marker>
+    <marker id="arrowhl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#ff9900"/></marker></defs>
     {''.join(edges)}
   </svg>
   {''.join(nodes_html)}
@@ -292,5 +352,40 @@ page = f"""<!DOCTYPE html>
 </html>
 """
 OUT.parent.mkdir(parents=True, exist_ok=True)
+page = render()
 OUT.write_text(page, encoding="utf-8")
 print(f"wrote {OUT} ({len(page) // 1024} KiB)")
+
+
+def make_gif(gif: Path, browser: str) -> None:
+    """Screenshot the overview plus one frame per step and stitch a looping GIF."""
+    from PIL import Image, ImageChops  # dev-only dependency
+
+    frames, durations = [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        for step in [None, *range(1, len(STEPS) + 1)]:
+            html = Path(tmp) / f"f{step or 0}.html"
+            png = Path(tmp) / f"f{step or 0}.png"
+            html.write_text(render(step), encoding="utf-8")
+            subprocess.run(  # noqa: S603 - fixed argv, local files only
+                [browser, "--headless=new", "--hide-scrollbars", "--force-device-scale-factor=1",
+                 f"--window-size={W},{H}", f"--screenshot={png}", html.as_uri()],
+                check=True, capture_output=True, timeout=120,
+            )
+            frames.append(Image.open(png).convert("RGB"))
+            durations.append(3000 if step is None else 2200)
+    # One crop box for every frame: the overview's content plus a margin.
+    full = frames[0]
+    bg = Image.new("RGB", full.size, "white")
+    box = ImageChops.difference(full, bg).point(lambda v: 255 if v > 8 else 0).getbbox()
+    pad = 24
+    box = (max(box[0] - pad, 0), max(box[1] - pad, 0), min(box[2] + pad, W), min(box[3] + pad, H))
+    out = [f.crop(box).quantize(colors=96, dither=Image.Dither.NONE) for f in frames]
+    out[0].save(gif, save_all=True, append_images=out[1:], duration=durations, loop=0, optimize=True)
+    print(f"wrote {gif} ({gif.stat().st_size // 1024} KiB, {len(out)} frames)")
+
+
+if ARGS.gif:
+    if not ARGS.browser:
+        raise SystemExit("--gif needs --browser <chromium binary>")
+    make_gif(ARGS.gif, ARGS.browser)
