@@ -85,12 +85,12 @@ node("web", 102, 475, aws("resource", "Internet"), "Web documentation<br><span>p
 node("mcp", 102, 615, brand_tile("modelcontextprotocol", "111111"), "MCP servers<br><span>resources, read-only tools</span>")
 
 node("lambda", 412, 330, aws("architecture-service", "AWSLambda", 72),
-     "AWS Lambda<br><span>wayfinder &middot; alias live</span>", 72)
+     "AWS Lambda<br><span>wayfinder-api &middot; live</span>", 72)
 node("titan", 700, 258, aws("architecture-service", "AmazonBedrock"), "Titan Text<br><span>Embeddings v2</span>")
 node("nova", 900, 258, aws("architecture-service", "AmazonNova"), "Amazon Nova<br><span>2 Lite &middot; Converse</span>")
 node("s3v", 900, 398, aws("resource", "AmazonSimpleStorageServiceS3Vectors"),
      "Amazon S3 Vectors<br><span>knowledge-base index</span>")
-node("role", 338, 512, aws("resource", "AWSIdentityAccessManagementRole"), "IAM role<br><span>Lambda execution</span>")
+node("role", 362, 512, aws("resource", "AWSIdentityAccessManagementRole"), "IAM role<br><span>execution &middot; boundary</span>")
 node("ssm", 580, 512, aws("resource", "AWSSystemsManagerParameterStore"),
      "Parameter Store<br><span>/wayfinder/mcp/*</span>")
 node("cw", 740, 512, aws("resource", "AmazonCloudWatchLogs"), "CloudWatch Logs<br><span>full error detail</span>")
@@ -98,13 +98,15 @@ node("cw", 740, 512, aws("resource", "AmazonCloudWatchLogs"), "CloudWatch Logs<b
 node("ecr", 420, 690, aws("architecture-service", "AmazonElasticContainerRegistry"),
      "Amazon ECR<br><span>Lambda image</span>")
 node("deployrole", 620, 690, aws("architecture-service", "AWSIdentityandAccessManagement"),
-     "IAM deploy role<br><span>GitHub OIDC</span>")
-node("state", 860, 690, aws("architecture-service", "AmazonSimpleStorageService"),
+     "IAM roles<br><span>deploy &middot; plan &middot; eval</span>")
+node("state", 820, 690, aws("architecture-service", "AmazonSimpleStorageService"),
      "Amazon S3<br><span>Terraform state</span>")
+node("trail", 990, 690, aws("architecture-service", "AWSCloudTrail"),
+     "AWS CloudTrail<br><span>state audit &middot; alert</span>")
 
 node("gh", 80, 880, brand_tile("github", "181717"), "GitHub<br><span>repository</span>")
-node("gha", 260, 880, brand_tile("githubactions", "2088FF"), "GitHub Actions<br><span>CI &middot; Deploy &middot; Release</span>")
-node("tf", 620, 880, brand_tile("terraform", "844FBA"), "Terraform<br><span>no-destroy guard</span>")
+node("gha", 260, 880, brand_tile("githubactions", "2088FF"), "GitHub Actions<br><span>CI &middot; Deploy &middot; Drift</span>")
+node("tf", 620, 880, brand_tile("terraform", "844FBA"), "Terraform<br><span>reviewed &middot; no-destroy</span>")
 
 
 def c(id_):
@@ -148,7 +150,7 @@ E = [
     ([LB, (448, 490), (608, 490), side("ssm", "t")], False, None, None, True),
     ([(608, 490), (768, 490), side("cw", "t")], False, None, None, True),
     # execution role assumed by Lambda
-    ([side("role", "t"), (366, 396), (412, 396)], True, "assumes", (366, 478), True),
+    ([(376, 512), (376, 396), (412, 396)], True, "assumes", (376, 478), True),
     # 9 push image; image deployed into the Region
     ([side("gha", "t"), (288, 718), side("ecr", "l")], False, "docker push", (354, 704), True),
     ([side("ecr", "t"), (448, 633)], False, "image", (480, 660), True),
@@ -156,7 +158,8 @@ E = [
     ([side("gha", "r"), side("tf", "l")], False, "runs", (450, 896), True),
     ([side("tf", "t"), (648, 788)], False, "OIDC", (648, 832), True),
     ([side("deployrole", "t"), (648, 633)], False, "apply", (690, 662), True),
-    ([side("deployrole", "r"), side("state", "l")], True, "state", (790, 704), True),
+    ([side("deployrole", "r"), side("state", "l")], True, "state", (762, 704), True),
+    ([side("state", "r"), side("trail", "l")], True, "audit", (933, 704), True),
     # GitHub -> Actions
     ([side("gh", "r"), side("gha", "l")], False, None, None, True),
 ]
@@ -176,8 +179,8 @@ STEPS = [
     ("Index", "Text is chunked (LangChain splitters), embedded and upserted with stable IDs. Re-ingesting a source purges its stale chunks."),
     ("Secrets", "MCP tokens are <code>${ssm:&hellip;}</code> references, read from <b>Parameter Store</b> SecureStrings under <code>/wayfinder/mcp/*</code> only, at connect time."),
     ("Observe", "Full error detail goes to <b>CloudWatch Logs</b>. Callers get specific error codes without internals."),
-    ("Build", "<b>GitHub Actions</b> runs CI (ruff, pytest, bandit, pip-audit, gitleaks, actionlint), then builds a linux/amd64 image and pushes it to <b>Amazon ECR</b>."),
-    ("Deploy", "<b>Terraform</b> assumes the deploy role through <b>GitHub OIDC</b> (15-minute credentials) and applies with a no-destroy guard. State is in S3 with native locking, and the Function URL is masked in logs."),
+    ("Build", "Changes reach <code>main</code> only by pull request. <b>GitHub Actions</b> runs CI (tests, SAST, dependency and secret scans, <code>terraform test</code>, TFLint, Checkov), then pushes a linux/amd64 image to <b>Amazon ECR</b>."),
+    ("Deploy", "After reviewer approval, <b>Terraform</b> assumes the deploy role via <b>GitHub OIDC</b> and applies with a no-destroy guard. The execution role is capped by a permissions boundary. State in S3 is audited by <b>CloudTrail</b>; a weekly drift check uses a read-only role."),
 ]
 
 
