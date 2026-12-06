@@ -7,6 +7,8 @@ locals {
 
   s3vectors_bucket_arn = "arn:aws:s3vectors:${local.region}:${local.account_id}:bucket/${var.s3_vector_bucket}"
 
+  function_name = var.function_name != "" ? var.function_name : var.name
+
   # Opt-in: run the Lambda inside a VPC so its egress is network-controlled.
   use_vpc = length(var.vpc_subnet_ids) > 0
 
@@ -193,7 +195,7 @@ resource "aws_iam_role_policy_attachment" "vpc" {
 resource "aws_cloudwatch_log_group" "this" {
   #checkov:skip=CKV_AWS_158:Service-encrypted by default; no customer-managed KMS key by decision.
   #checkov:skip=CKV_AWS_338:Request logs are operational, not audit records; retention is var.log_retention_days (14 by default) to keep cost low.
-  name              = "/aws/lambda/${var.name}"
+  name              = "/aws/lambda/${local.function_name}"
   retention_in_days = var.log_retention_days
 }
 
@@ -206,7 +208,7 @@ resource "aws_lambda_function" "this" {
   #checkov:skip=CKV_AWS_115:Reserved concurrency would take capacity from the account's small unreserved pool; the Function URL requires SigV4, so it cannot be flooded anonymously.
   count = var.image_uri == "" ? 0 : 1
 
-  function_name = var.name
+  function_name = local.function_name
   role          = aws_iam_role.lambda.arn
   package_type  = "Image"
   image_uri     = var.image_uri

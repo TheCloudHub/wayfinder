@@ -10,7 +10,8 @@
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
-FUNCTION_NAME="${APP_NAME:-wayfinder}"
+# The deployed function (repo variable FUNCTION_NAME); override with env.
+FUNCTION_NAME="${FUNCTION_NAME:-wayfinder-api}"
 PATH_ARG="${1:-/api/health}"
 shift || true
 
