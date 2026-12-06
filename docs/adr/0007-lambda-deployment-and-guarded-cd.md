@@ -97,6 +97,11 @@ production through a bad plan.
     `main` protected by a ruleset (pull request, required CI checks, no force
     push or deletion), and the `production` environment deploys only from
     `main` after a reviewer approves.
+- **URL rotation (2026-12-06).** The Function URL appeared in three public
+  Deploy logs from before masking. It was retired by renaming the function to
+  `wayfinder-api` (Terraform `function_name`, repo variable `FUNCTION_NAME`),
+  applied once by an admin because Deploy refuses deletes. Repeat this
+  procedure if a URL leaks again.
 - **Decision: no customer-managed KMS key.** State, audit logs, ECR and logs
   use AWS-managed encryption (SSE-S3 / service defaults), keeping fixed cost
   at zero. A CMK (about $1/month) would add key-level access control and KMS

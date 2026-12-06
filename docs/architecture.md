@@ -1,8 +1,10 @@
-# Architecture — Developer Onboarding RAG
+# Architecture — Wayfinder
 
-A retrieval-augmented generation (RAG) assistant that answers developer
-onboarding questions from an org knowledge base plus Azure, GCP, AWS usage
-guides and AWS FinOps guardrails.
+Wayfinder is a retrieval-augmented generation (RAG) assistant that answers
+developer onboarding questions from an org knowledge base plus Azure, GCP and
+AWS usage guides and AWS FinOps guardrails. Sources are the bundled knowledge
+base, web pages and MCP servers. It runs serverless on AWS Lambda with Amazon
+Bedrock and Amazon S3 Vectors.
 
 ## 1. Goals & non-goals
 
@@ -13,9 +15,11 @@ guides and AWS FinOps guardrails.
 - Keep the stack cloud-native to AWS (Bedrock for both LLM and embeddings).
 
 **Non-goals**
-- No user auth / multi-tenancy (single internal tool for now).
+- No end-user accounts or multi-tenancy (single internal tool). Access is
+  controlled by AWS IAM: every request to the Function URL must be SigV4-signed.
 - No fine-tuning; retrieval + prompting only.
-- No live agentic tool/MCP calls at answer time (docs are ingested ahead of time).
+- No live agentic tool/MCP calls at answer time. MCP servers are an
+  *ingestion* source, read ahead of time ([ADR 0006](adr/0006-mcp-servers-as-ingestion-source.md)).
 
 ## 2. High-level architecture
 
@@ -27,16 +31,17 @@ application's internal components.
 
 ```mermaid
 flowchart LR
-    Docs["Knowledge base (md, txt, URLs)"]
+    Docs["Knowledge base (md, txt), web URLs, MCP servers"]
 
     subgraph Client
         UI["Chat UI (HTML/CSS/JS)"]
     end
 
-    subgraph Server["FastAPI app"]
+    subgraph Server["FastAPI app (Lambda via Mangum, or uvicorn locally)"]
         API["REST API"]
         RAG["rag.py (retrieve + generate)"]
         ING["ingest.py (chunk + embed)"]
+        MCP["mcp_source.py (MCP client)"]
         VS["vectorstore.py (abstraction)"]
     end
 
@@ -51,6 +56,7 @@ flowchart LR
     end
 
     Docs --> ING
+    Docs --> MCP --> ING
     UI -->|"POST /api/chat"| API --> RAG
     RAG -->|"embed query"| EMB
     RAG -->|"search"| VS
@@ -71,8 +77,13 @@ flowchart LR
 | Ingestion | [backend/app/ingest.py](../backend/app/ingest.py) | Read docs/URLs, chunk, embed, upsert |
 | RAG chain | [backend/app/rag.py](../backend/app/rag.py) | Embed query, retrieve top-k, grounded generation, cite sources |
 | API + UI host | [backend/app/main.py](../backend/app/main.py) | REST endpoints and static chat UI |
+| Lambda entry point | [backend/app/lambda_handler.py](../backend/app/lambda_handler.py) | Mangum adapter: Function URL events to the FastAPI app |
+| MCP source | [backend/app/mcp_source.py](../backend/app/mcp_source.py) | MCP client: resources and read-only tools, SSRF-pinned and capped |
 | Schemas | [backend/app/models.py](../backend/app/models.py) | Pydantic request/response models |
-| CLI ingester | [scripts/ingest_docs.py](../scripts/ingest_docs.py) | Ingest a directory or list of URLs |
+| CLI ingester | [scripts/ingest_docs.py](../scripts/ingest_docs.py) | Ingest a directory, a list of URLs, or MCP servers (`--mcp`) |
+| Evaluation | [scripts/eval.py](../scripts/eval.py) | Retrieval recall@k, groundedness and relevance; gated Eval workflow |
+| Signed client | [scripts/call_api.sh](../scripts/call_api.sh) | SigV4-signed calls to the deployed Function URL |
+| Infrastructure | [deploy/](../deploy) | Terraform stacks (see §9) |
 | Chat UI | [frontend/](../frontend) | Claude/Zara-inspired chat interface |
 
 ## 4. Data flows
@@ -86,8 +97,8 @@ sequenceDiagram
     participant EMB as Titan v2
     participant VS as Vector store
 
-    Op->>ING: ingest_directory() / ingest_urls()
-    ING->>ING: load files or fetch URLs (httpx + BeautifulSoup)
+    Op->>ING: ingest_directory() / ingest_urls() / ingest_mcp()
+    ING->>ING: load files, fetch URLs (httpx + BeautifulSoup), or read MCP resources/read-only tools
     ING->>ING: RecursiveCharacterTextSplitter -> chunks
     ING->>EMB: embed_batch(chunk texts)
     EMB-->>ING: 1024-dim vectors
@@ -145,7 +156,13 @@ sequenceDiagram
 | POST | `/api/chat` | `{question, top_k?}` -> `{answer, sources[]}` |
 | POST | `/api/ingest/local` | Ingest `data/knowledge_base/` |
 | POST | `/api/ingest/urls` | `{urls[], category}` -> ingest web docs |
+| GET | `/api/ingest/mcp/servers` | Configured MCP sources (names, no secrets); 403 unless `MCP_INGEST_API_ENABLED` |
+| POST | `/api/ingest/mcp` | `{servers?}` -> ingest MCP sources; 403 unless `MCP_INGEST_API_ENABLED` |
 | GET | `/` | Serves the chat UI |
+
+On Lambda every route sits behind the Function URL's `AWS_IAM` auth, so
+unsigned requests get 403 before reaching the app. Errors return specific
+codes without internals; full detail goes to CloudWatch Logs.
 
 ## 8. Configuration (env)
 
@@ -153,22 +170,45 @@ Key settings (see [.env.example](../.env.example)): `AWS_REGION`, `AWS_PROFILE`,
 `BEDROCK_LLM_MODEL_ID`, `BEDROCK_EMBED_MODEL_ID`, `BEDROCK_EMBED_DIM`,
 `VECTOR_BACKEND` (`local` | `s3vectors`), `S3_VECTOR_BUCKET`, `S3_VECTOR_INDEX`,
 `RETRIEVAL_TOP_K`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `LLM_TEMPERATURE`,
-`LLM_MAX_TOKENS`.
+`LLM_MAX_TOKENS`, `HOST`, `PORT`, `CORS_ALLOW_ORIGINS`.
+
+MCP sources: `MCP_SERVERS_JSON` or `MCP_SERVERS_FILE`,
+`MCP_INGEST_API_ENABLED` (default off), `MCP_ALLOW_STDIO` (default off; never
+set on Lambda), `MCP_ALLOW_PRIVATE_NETWORK` (default off), `MCP_SSM_PREFIX`
+(default `/wayfinder/mcp/`).
 
 ## 9. Deployment view
 
-- **Local:** `uvicorn backend.app.main:app` + `VECTOR_BACKEND=local`. Only needs
-  AWS credentials with Bedrock model access.
-- **Cloud (target):** container (ECS Fargate / App Runner) behind an ALB;
-  `VECTOR_BACKEND=s3vectors`; task role granting `bedrock:InvokeModel` and
-  `s3vectors:*` (scoped). Bucket/index auto-created on first ingest.
+| Environment | Runtime |
+| --- | --- |
+| Local | `uvicorn backend.app.main:app`, `VECTOR_BACKEND=local`; needs only Bedrock access. |
+| AWS | Lambda `wayfinder-api` (container image from ECR, Python 3.14, x86_64) on alias `live`, behind a Function URL with `AWS_IAM` auth; `VECTOR_BACKEND=s3vectors`. |
 
-## 10. Security & cost notes
+**Infrastructure** (Terraform, [ADR 0007](adr/0007-lambda-deployment-and-guarded-cd.md)):
 
-- No static AWS keys in code; uses the default credential chain / task roles.
-- Answers are grounded and cite sources to reduce misinformation risk.
-- Titan embeddings are called one input at a time; batch ingestion is the main
-  cost driver. Nova 2 Lite keeps per-query generation cost low.
+| Stack | Contents | Applied by |
+| --- | --- | --- |
+| `deploy/lambda` | ECR, execution role, log group, function, alias, URL | Deploy workflow |
+| `deploy/bootstrap` | OIDC provider; deploy, plan and eval roles; permissions boundary; state bucket, audit trail and alert; account baseline | Admin, manually |
+
+**Delivery:** GitHub Actions assumes the deploy role via OIDC (15-minute
+credentials). The role trusts only the reviewer-gated `production`
+environment, which deploys only from `main`. Deploys run in two phases and
+refuse any plan that deletes or replaces a resource. A weekly drift check uses
+a read-only plan role.
+
+## 10. Security & cost
+
+| Area | Control |
+| --- | --- |
+| Access | Function URL requires SigV4 (`AWS_IAM`); CORS off by default; no static AWS keys. |
+| Untrusted input | Retrieved text fenced as untrusted; outbound fetches HTTPS-only, public-IP pinned (SSRF), size/count/time capped; read-only MCP tools only; MCP secrets as SSM references. |
+| Least privilege | Scoped execution role capped by a permissions boundary; deploy role cannot delete, cannot exceed or remove the boundary; separate plan and eval roles. |
+| Pipeline | Reviewer-gated deploys; protected `main` (PR + CI); Actions pinned to SHAs; CI runs ruff, pytest, bandit, pip-audit, gitleaks, actionlint, `terraform test`, TFLint, Checkov. |
+| State & audit | Versioned, private, TLS-only state bucket; CloudTrail data events with a tamper alert; account-wide trail and IAM Access Analyzer. |
+| Exposure | Function URL masked in public CI logs; a previously leaked URL was retired by replacing the function. |
+| Encryption | AWS-managed keys. No customer-managed KMS key or GuardDuty, by decision (zero fixed cost). |
+| Cost | ~$0.20/month at current usage, mostly ECR storage. Bulk embedding is the main variable cost. |
 
 ## 11. Known limitations / future work
 
@@ -178,7 +218,8 @@ Key settings (see [.env.example](../.env.example)): `AWS_REGION`, `AWS_PROFILE`,
 - Evaluation harness ([scripts/eval.py](../scripts/eval.py)) scores retrieval
   recall@k, groundedness, and answer relevance; run manually or via the gated
   Eval workflow. Caching is still a future improvement.
-- Optional: live MCP/CLI tool calls for real-time cloud data.
+- No ECR lifecycle rule yet; image storage grows with each deploy.
+- Live MCP tool calls at answer time are out of scope.
 
 See the Architecture Decision Records in [docs/adr/](adr/) for the rationale
 behind these choices.
