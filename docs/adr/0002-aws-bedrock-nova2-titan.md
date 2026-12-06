@@ -37,6 +37,11 @@ changes.
 - Vendor coupling to Bedrock; mitigated by keeping the client behind
   `bedrock.py` and model IDs in config.
 
+## Update (2026-12)
+
+Answer quality is judged by a different model, Amazon Ergo, so the generator
+does not grade its own answers. See [ADR 0008](0008-llm-judge-evaluation.md).
+
 ## Alternatives considered
 
 - **Anthropic Claude on Bedrock:** preferred quality, but blocked by pending

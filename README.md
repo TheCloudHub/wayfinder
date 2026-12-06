@@ -226,7 +226,8 @@ pipeline must not change itself:
   `Revoke*` actions. It can write the Lambda role only while that role
   carries the **permissions boundary** `wayfinder-lambda-boundary`, so it
   cannot escalate through the app's role;
-- a Bedrock-only **eval role** for the Eval workflow;
+- a Bedrock-only **eval role** for the Eval workflow, which only users in
+  `EVAL_ALLOWED_ACTORS` may start;
 - the read-only **plan role**, which only `main` can assume (weekly drift
   check);
 - the **state bucket** (versioned, SSE-S3, TLS-only policy, public access
@@ -320,11 +321,17 @@ python -m pytest -q      # Bedrock and S3 Vectors are faked; no AWS credentials 
 | `tests/test_ssrf.py` | Blocked schemes and addresses, per-hop redirect checks, connect-time IP pinning (a loopback server that passed the pre-check is never reached), env proxies ignored |
 | `tests/test_api.py` | End-to-end API: idempotent ingest, chat, input validation, no internal details in errors, SSRF refusals |
 | `tests/test_mcp_source.py` | MCP ingestion: resource filters, read-only tool enforcement, specific error codes (HTTP status, timeout, SSRF, secrets), API gating, prompt fencing |
+| `tests/test_eval.py` | Eval judge: verdict validation, retries and error reporting, fencing, median aggregation, abstention metrics, gates, calibration agreement |
 
 **CI:** the `python` job in `.github/workflows/ci.yml` runs
 `python -m pytest -q` on every push to `main` and every pull request, after
 ruff and before the import smoke test. Infrastructure changes are checked by
-the `terraform` job (`fmt -check` + `validate`).
+the `terraform` jobs (fmt, validate, `terraform test`, TFLint) and Checkov.
+
+**Answer quality:** `python -m scripts.eval --check` scores retrieval,
+groundedness, relevance and abstention with an Amazon Ergo judge; see
+[evals/README.md](evals/README.md). It uses Bedrock, so it runs in the gated
+**Eval** workflow, not on every push.
 
 ## Contributing
 

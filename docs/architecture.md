@@ -81,9 +81,9 @@ flowchart LR
 | MCP source | [backend/app/mcp_source.py](../backend/app/mcp_source.py) | MCP client: resources and read-only tools, SSRF-pinned and capped |
 | Schemas | [backend/app/models.py](../backend/app/models.py) | Pydantic request/response models |
 | CLI ingester | [scripts/ingest_docs.py](../scripts/ingest_docs.py) | Ingest a directory, a list of URLs, or MCP servers (`--mcp`) |
-| Evaluation | [scripts/eval.py](../scripts/eval.py) | Retrieval recall@k, groundedness and relevance; gated Eval workflow |
+| Evaluation | [scripts/eval.py](../scripts/eval.py) | Recall@k, groundedness, relevance and abstention, judged by Amazon Ergo; gated Eval workflow |
 | Signed client | [scripts/call_api.sh](../scripts/call_api.sh) | SigV4-signed calls to the deployed Function URL |
-| Infrastructure | [deploy/](../deploy) | Terraform stacks (see §9) |
+| Infrastructure | [deploy/](../deploy) | Terraform stacks (see §10) |
 | Chat UI | [frontend/](../frontend) | Claude/Zara-inspired chat interface |
 
 ## 4. Data flows
@@ -177,7 +177,22 @@ MCP sources: `MCP_SERVERS_JSON` or `MCP_SERVERS_FILE`,
 set on Lambda), `MCP_ALLOW_PRIVATE_NETWORK` (default off), `MCP_SSM_PREFIX`
 (default `/wayfinder/mcp/`).
 
-## 9. Deployment view
+Evaluation: `EVAL_JUDGE_MODEL_ID` (default `us.amazon.ergo-1.0`),
+`EVAL_JUDGE_SAMPLES` (default 3), `EVAL_JUDGE_MAX_TOKENS` (default 4000).
+
+## 9. Quality evaluation
+
+[ADR 0008](adr/0008-llm-judge-evaluation.md), [evals/README.md](../evals/README.md).
+
+| Aspect | Design |
+| --- | --- |
+| Dataset | 30 questions: 24 answerable with an expected source, 6 not covered by the knowledge base |
+| Judge | Amazon Ergo, separate from the generator; anchored 1–5 rubric; inputs fenced as untrusted; median of 3 samples |
+| Gates | Recall@k ≥ 80%, groundedness ≥ 4.0, relevance ≥ 4.0, abstention ≥ 80%, false abstention ≤ 15%, zero judge errors |
+| Runs | **Eval** workflow: allowlisted users only (`EVAL_ALLOWED_ACTORS`), then reviewer approval, then a Bedrock-only role; about $0.15–0.30 per run |
+| Calibration | `--export-labels` / `--calibrate` compare the judge with human labels |
+
+## 10. Deployment view
 
 | Environment | Runtime |
 | --- | --- |
@@ -197,27 +212,27 @@ environment, which deploys only from `main`. Deploys run in two phases and
 refuse any plan that deletes or replaces a resource. A weekly drift check uses
 a read-only plan role.
 
-## 10. Security & cost
+## 11. Security & cost
 
 | Area | Control |
 | --- | --- |
 | Access | Function URL requires SigV4 (`AWS_IAM`); CORS off by default; no static AWS keys. |
 | Untrusted input | Retrieved text fenced as untrusted; outbound fetches HTTPS-only, public-IP pinned (SSRF), size/count/time capped; read-only MCP tools only; MCP secrets as SSM references. |
 | Least privilege | Scoped execution role capped by a permissions boundary; deploy role cannot delete, cannot exceed or remove the boundary; separate plan and eval roles. |
-| Pipeline | Reviewer-gated deploys; protected `main` (PR + CI); Actions pinned to SHAs; CI runs ruff, pytest, bandit, pip-audit, gitleaks, actionlint, `terraform test`, TFLint, Checkov. |
+| Pipeline | Reviewer-gated deploys; Eval limited to allowlisted users; protected `main` (PR + CI); Actions pinned to SHAs; CI runs ruff, pytest, bandit, pip-audit, gitleaks, actionlint, `terraform test`, TFLint, Checkov. |
 | State & audit | Versioned, private, TLS-only state bucket; CloudTrail data events with a tamper alert; account-wide trail and IAM Access Analyzer. |
 | Exposure | Function URL masked in public CI logs; a previously leaked URL was retired by replacing the function. |
 | Encryption | AWS-managed keys. No customer-managed KMS key or GuardDuty, by decision (zero fixed cost). |
 | Cost | ~$0.20/month at current usage, mostly ECR storage. Bulk embedding is the main variable cost. |
 
-## 11. Known limitations / future work
+## 12. Known limitations / future work
 
 - No re-ranking; pure vector top-k. Could add a reranker or hybrid (keyword +
   vector) search.
 - Titan embeds serially — parallelize for large corpora.
-- Evaluation harness ([scripts/eval.py](../scripts/eval.py)) scores retrieval
-  recall@k, groundedness, and answer relevance; run manually or via the gated
-  Eval workflow. Caching is still a future improvement.
+- Judge scores are not yet calibrated against human labels
+  ([evals/README.md](../evals/README.md)).
+- No response caching.
 - No ECR lifecycle rule yet; image storage grows with each deploy.
 - Live MCP tool calls at answer time are out of scope.
 
