@@ -62,16 +62,32 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     return [embed_text(t) for t in texts]
 
 
-def chat(system_prompt: str, user_prompt: str) -> str:
-    """Generate an answer using the Bedrock Converse API."""
+_UNSET = object()
+
+
+def chat(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    model_id: str | None = None,
+    temperature: float | None | object = _UNSET,
+    max_tokens: int | None = None,
+) -> str:
+    """Generate text with the Bedrock Converse API.
+
+    Defaults to the app's generation model and settings. ``temperature=None``
+    omits the field, for models that reject it (e.g. reasoning models such as
+    Amazon Ergo). Reasoning blocks are ignored; only text parts are returned.
+    """
+    config: dict = {"maxTokens": max_tokens or settings.llm_max_tokens}
+    temp = settings.llm_temperature if temperature is _UNSET else temperature
+    if temp is not None:
+        config["temperature"] = temp
     resp = _bedrock_runtime().converse(
-        modelId=settings.bedrock_llm_model_id,
+        modelId=model_id or settings.bedrock_llm_model_id,
         system=[{"text": system_prompt}],
         messages=[{"role": "user", "content": [{"text": user_prompt}]}],
-        inferenceConfig={
-            "temperature": settings.llm_temperature,
-            "maxTokens": settings.llm_max_tokens,
-        },
+        inferenceConfig=config,
     )
     parts = resp["output"]["message"]["content"]
     return "".join(p.get("text", "") for p in parts).strip()

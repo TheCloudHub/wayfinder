@@ -35,6 +35,14 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.1
     llm_max_tokens: int = 1024
 
+    # Evaluation (scripts/eval.py): a different, stronger model judges the
+    # generator's answers, to avoid self-preference bias. Amazon Ergo reasons
+    # before answering and rejects `temperature`, so the judge samples several
+    # times and takes the median instead.
+    eval_judge_model_id: str = "us.amazon.ergo-1.0"
+    eval_judge_samples: int = 3
+    eval_judge_max_tokens: int = 4000
+
     # MCP data sources: inline JSON (wins if set) or a JSON file path.
     # See backend/app/mcp_source.py for the format.
     mcp_servers_json: str = ""
