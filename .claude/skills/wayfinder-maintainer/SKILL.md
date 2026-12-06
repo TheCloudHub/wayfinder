@@ -26,6 +26,8 @@ Ready-to-use prompts for each task are in [prompts.md](prompts.md).
 - **Docs:** keep them professional and short. Prefer tables, and update
   `docs/architecture.md`, the ADRs and the READMEs in the same PR as the change.
 - **Commits:** do not add tool-attribution trailers or footers.
+- **Releases:** every new feature merged to `main` gets its own release (see
+  Release below).
 
 ## Controls to preserve
 
@@ -58,6 +60,13 @@ Run `python scripts/make_architecture.py <icons node_modules> docs/architecture.
 `NODE_STEPS` and `EDGE_STEPS` must stay in step with the nodes, edges and
 steps.
 
-**Release**
-Releases use calendar versions (`YYYY.MM.N`). List the merged PRs and any
-direct commits to `main` since the last tag under "Also included".
+**Release (required after every feature)**
+Whenever a `feat` change lands on `main`, cut a release straight away; do
+not batch it with later work.
+1. Confirm CI on `main` is green.
+2. Run Actions → **Release (CalVer)**. It tags `YYYY.MM.N` and writes notes
+   from the merged PRs.
+3. Edit the notes: list any commits made directly to `main` since the last
+   tag under "Also included".
+Fixes, docs and chores ride along with the next feature release unless they
+are urgent.

@@ -67,3 +67,5 @@ were used.
     path highlighted.
 17. **Release.** Create a release with notes grouped by area. Include
     commits pushed straight to `main` under "Also included".
+18. **Release rule.** Create a release every time a new feature is merged
+    to `main`.
